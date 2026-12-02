@@ -148,7 +148,12 @@ object Signing {
     }
 
     private fun gmtDate(): String {
-        val fmt = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US)
+        // FULL weekday name ("Wednesday", not "Wed") to byte-match the stock app and OverseasSign (which
+        // already uses EEEE). This is signature hygiene, NOT the 2026-12-02 login outage - that was a gateway
+        // header denylist (see ZeekrConst.defaultHeaders). The abbreviated "EEE" was self-consistent (we sign
+        // and send the same string), but aligning removes a latent mismatch risk if the gateway ever
+        // canonicalises X-DATE to the full weekday it itself sends.
+        val fmt = SimpleDateFormat("EEEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US)
         fmt.timeZone = TimeZone.getTimeZone("GMT")
         return fmt.format(java.util.Date())
     }

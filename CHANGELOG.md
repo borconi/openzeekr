@@ -3,6 +3,16 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## [0.3.1] - 2026-12-02
+
+### Fixed
+- **Sign-in works again (login outage fix).** On 2 December 2026 a Zeekr server-side change started
+  rejecting the app's sign-in for everyone - the login step failed with an internal "user check" error.
+  The app had been identifying itself with an outdated app build-name and a placeholder ("emulator")
+  device name, which the server now blocks. It now presents a current app identity and your phone's real
+  device model, so sign-in succeeds again in every region. Thanks to the zeekr_ev_api community for
+  diagnosing the root cause.
+
 ## [0.3.0] - 2026-11-25
 
 ### Added

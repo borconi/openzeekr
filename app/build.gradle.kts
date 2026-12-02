@@ -21,8 +21,8 @@ android {
         applicationId = "com.openzeekr.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 22
-        versionName = "0.3.0"
+        versionCode = 24
+        versionName = "0.3.1"
         // App-global secrets are baked in :core (SecretsConfig + BuildConfig live there).
     }
 

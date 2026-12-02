@@ -3,6 +3,16 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## [0.3.1] - 2026-12-02
+
+### Fixed
+- **Sign-in works again (login outage fix).** On 2 December 2026 a Zeekr server-side change started
+  rejecting the app's sign-in for everyone - the login step failed with an internal "user check" error.
+  The app had been identifying itself with an outdated app build-name and a placeholder ("emulator")
+  device name, which the server now blocks. It now presents a current app identity and your phone's real
+  device model, so sign-in succeeds again in every region. Thanks to the zeekr_ev_api community for
+  diagnosing the root cause.
+
 ## [0.3.0] - 2026-11-25
 
 ### Added
@@ -66,7 +76,7 @@ clean-room app and is not affiliated with Zeekr.
   (for example low to medium to high to off) could leave it stuck on an in-between level: a slightly
   stale status update from the car would overwrite the level you had just set. The app now holds your
   choice for a few seconds after you tap and sends a single command once the taps settle, so a fast
-  cycle to off goes straight to off. Thanks to David Pincus for the report.
+  cycle to off goes straight to off. Thanks to @dpincus for the report.
 - **The fridge now stays on in the app.** The fridge on/off state was forgotten whenever you left the
   Vehicle tab or the app went to the background, so the fridge tile snapped back to Off even though the
   fridge was still running. People then re-toggled it to match, which sent a real Off to the car and

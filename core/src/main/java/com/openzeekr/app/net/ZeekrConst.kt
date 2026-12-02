@@ -66,6 +66,11 @@ object ZeekrConst {
     const val XCHANGER_AGENT_VERSION = "16"             // OS release (Android 16)
     const val XCHANGER_SDK_INT = "36"                   // Build.VERSION.SDK_INT for Android 16
 
+    // com.zeekr.global app version used in the user-center UA + appversion header. Since 2026-12-02 the
+    // user-center gateway DENYLISTS the old 1.4.1 (and the emulator device-name) -> login 1001. A CURRENT
+    // global version passes every region (EU verified live; SEA's real app IS com.zeekr.global 1.6.x).
+    const val APP_VERSION_NAME = "1.6.0"
+
     /** DEFAULT_HEADERS for user-center (login) requests. */
     fun defaultHeaders(countryCode: String): Map<String, String> = linkedMapOf(
         // NB: do NOT set Accept-Encoding manually — OkHttp adds it and transparently DECOMPRESSES the
@@ -77,19 +82,25 @@ object ZeekrConst {
         "appcode" to "eu-app",
         "appid" to "TSP",
         "appsecret" to "zeekr_tis",
-        "appversion" to "1.4.1",
+        "appversion" to APP_VERSION_NAME,
         "call-source" to "android",
         "client-id" to CLIENT_ID,
         "Content-Type" to "application/json; charset=UTF-8",
         "country" to countryCode,
-        "device-name" to "sdk_gphone64_x86_64",
+        // Device-name MUST NOT be the emulator string "sdk_gphone64_x86_64" - the user-center gateway
+        // denylists it (since 2026-12-02) -> login 1001. Reuse the DK/xchanger spoof model so the whole app
+        // presents ONE coherent device identity. (Community: zeekr_ev_api #48 / PR #49; EU verified live.)
+        "device-name" to XCHANGER_DEVICE_MODEL,
         "device-type" to "app",
         "language" to "en",
         "msgappid" to "11002",
         "msgclientid" to "1003",
         "registcountry" to countryCode,
         "tmp-tenant-code" to "3300743799505195008",
-        "user-agent" to "Device/GoogleAppName/com.zeekr.globalAppVersion/1.4.1Platform/androidOSVersion/16Ditto/true",
+        // com.zeekr.global with a CURRENT version (NOT 1.4.1, which the gateway denylists) + the spoof's OS
+        // release, so the UA stays consistent with the rest of the global-app identity headers (msgClientId
+        // 1003 / msgAppId 11002 / eu-app). Works in every region, incl. SEA whose real app is com.zeekr.global.
+        "user-agent" to "Device/GoogleAppName/com.zeekr.globalAppVersion/${APP_VERSION_NAME}Platform/androidOSVersion/${XCHANGER_AGENT_VERSION}Ditto/true",
     )
 
     /** LOGGED_IN_HEADERS base for TSP (app-signed) requests. */

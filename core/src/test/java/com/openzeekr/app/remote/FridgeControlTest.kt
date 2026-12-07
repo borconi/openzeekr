@@ -43,7 +43,7 @@ class FridgeControlTest {
         val state = FridgeStatus.fromVtm(Json.parseToJsonElement("""
             {"activeStatus":"0","vtmTsActive":false,"vtmModel":{"setting":[{"temp":"5.0","duration":"90"}]}}
         """.trimIndent()).jsonObject)
-        assertEquals(FridgeStatus(false, 5.0, 90, false), state)
+        assertEquals(FridgeStatus(false, 5.0, 90, false, null), state)
 
         for (on in listOf(true, false)) {
             val (command, parameters) = FridgeProtocol.ZAJ.command(on, 5.0, false, state.durationMinutes)
@@ -64,5 +64,16 @@ class FridgeControlTest {
             ServiceParameter("zae.temp", "4.0"),
         ), legacy.toRequest(parameters).setting.serviceParameters)
         assertEquals("60", FridgeProtocol.ZAJ.command(true, 5.0, false, null).second[1].value)
+    }
+
+    @Test fun fridgeCurrentTemperatureIsIndependentOfTheTarget() {
+        val state = FridgeStatus.fromVtm(Json.parseToJsonElement("""
+            {"currentTemperature":"4","vtmModel":{"setting":[{"temp":"1.0"}]}}
+        """.trimIndent()).jsonObject)
+        assertEquals(4.0, state.currentTemperature)
+        assertEquals(1.0, state.targetTemperature)
+        assertNull(FridgeStatus.fromVtm(Json.parseToJsonElement("""
+            {"currentTemperature":"NaN"}
+        """.trimIndent()).jsonObject).currentTemperature)
     }
 }

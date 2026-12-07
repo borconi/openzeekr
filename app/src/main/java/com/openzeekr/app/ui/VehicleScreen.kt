@@ -224,6 +224,7 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     var fridgeTemp by remember(cfg.vin, fridgeProtocol) {
         mutableStateOf(if (fridgeProtocol == FridgeProtocol.ZAE) readFridgeTemp(ctx) else 5.0)
     }
+    var fridgeCurrentTemp by remember(cfg.vin, fridgeProtocol) { mutableStateOf<Double?>(null) }
     var fridgeThermostat by remember(cfg.vin, fridgeProtocol) {
         mutableStateOf(fridgeProtocol == FridgeProtocol.ZAE)
     }
@@ -246,10 +247,11 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
                 is CallResult.Ok -> {
                     result.value.on?.let { fridgeOn = it }
                     result.value.targetTemperature?.let { fridgeTemp = it }
+                    fridgeCurrentTemp = result.value.currentTemperature
                     result.value.thermostat?.let { fridgeThermostat = it }
                     fridgeDuration = result.value.durationMinutes
                 }
-                is CallResult.Err -> Unit
+                is CallResult.Err -> fridgeCurrentTemp = null
             }
             fridgeLoading = false
         }
@@ -555,6 +557,8 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     if (showFridge && fridgeProtocol != null) FridgeSheet(
         isOn = fridgeOn,
         initialTemp = fridgeTemp,
+        currentTemp = fridgeCurrentTemp,
+        showCurrentTemp = fridgeProtocol == FridgeProtocol.ZAJ,
         initialThermostat = fridgeThermostat,
         showThermostat = fridgeProtocol == FridgeProtocol.ZAE || caps.fridgeThermostat,
         durationMinutes = if (fridgeProtocol == FridgeProtocol.ZAJ) {
@@ -1172,6 +1176,8 @@ private fun ClimateSheet(
 internal fun FridgeSheet(
     isOn: Boolean,
     initialTemp: Double,
+    currentTemp: Double?,
+    showCurrentTemp: Boolean,
     initialThermostat: Boolean,
     showThermostat: Boolean,
     durationMinutes: Int?,
@@ -1187,6 +1193,15 @@ internal fun FridgeSheet(
     var constTemp by remember(initialThermostat) { mutableStateOf(initialThermostat) }
     var pendingUpdate by remember { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
+    val displayTemperature = if (showCurrentTemp) {
+        val reading = currentTemp?.let {
+            java.text.NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(it)
+        }
+        if (reading != null) stringResource(R.string.vehicle_celsius, reading) else stringResource(R.string.vehicle_dash)
+    } else stringResource(R.string.vehicle_celsius, temp.toInt())
+    val temperatureLabel = stringResource(
+        if (showCurrentTemp) R.string.vehicle_fridge_current_temp else R.string.vehicle_fridge_target_temp,
+    )
     fun setTemperature(value: Double) {
         if (busy || value !in -6.0..50.0) return
         temp = value
@@ -1230,6 +1245,7 @@ internal fun FridgeSheet(
         StudioSheet(onDismiss, stringResource(R.string.vehicle_refrigerator)) {
             StudioFridgeBody(
                 temp = temp, on = isOn, constTemp = constTemp,
+                displayTemperature = displayTemperature, temperatureLabel = temperatureLabel,
                 showThermostat = showThermostat,
                 onMinus = { setTemperature(temp - 1.0) },
                 onPlus = { setTemperature(temp + 1.0) },
@@ -1252,7 +1268,8 @@ internal fun FridgeSheet(
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(Icons.Filled.Kitchen, null, tint = if (isOn) Brand.accent else Brand.faint, modifier = Modifier.size(30.dp))
-                Text(stringResource(R.string.vehicle_celsius, temp.toInt()), fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                Text(temperatureLabel, color = Brand.muted, fontSize = 12.sp)
+                Text(displayTemperature, fontSize = 34.sp, fontWeight = FontWeight.Bold)
                 Text(if (isOn) (if (constTemp) stringResource(R.string.vehicle_fridge_holding) else stringResource(R.string.vehicle_fridge_running)) else stringResource(R.string.vehicle_fridge_off), color = Brand.muted, fontSize = 12.sp)
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

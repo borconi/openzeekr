@@ -15,6 +15,7 @@ data class FridgeStatus(
     val targetTemperature: Double?,
     val durationMinutes: Int?,
     val thermostat: Boolean?,
+    val currentTemperature: Double?,
 ) {
     companion object {
         internal fun fromVtm(data: JsonObject): FridgeStatus {
@@ -30,6 +31,7 @@ data class FridgeStatus(
                 targetTemperature = setting?.read("temp")?.toDoubleOrNull()?.takeIf { it.isFinite() },
                 durationMinutes = setting?.read("duration")?.toIntOrNull()?.takeIf { it > 0 },
                 thermostat = data.read("vtmTsActive")?.toBooleanStrictOrNull(),
+                currentTemperature = data.read("currentTemperature")?.toDoubleOrNull()?.takeIf { it.isFinite() },
             )
         }
     }

@@ -5,18 +5,22 @@
   ],
   "ambient_glow": 0.0,
   "car_x": [
-    218,
-    1075
+    202,
+    1073
   ],
   "car_y": [
-    119,
-    557
+    159,
+    518
   ],
   "steps": 1,
   "w_albedo": 0.86,
+  "curve": {
+    "black": 0.055,
+    "gamma": 1.2
+  },
   "body": {
-    "x": 150,
-    "y": 114,
+    "x": 160,
+    "y": 154,
     "w": "body-w.webp",
     "k": "body-k.webp"
   },
@@ -27,176 +31,176 @@
     "frames": [
       null,
       {
-        "x": 136,
-        "y": 126,
+        "x": 168,
+        "y": 146,
         "w": "turn-01-w.webp",
         "k": "turn-01-k.webp"
       },
       {
-        "x": 140,
+        "x": 194,
         "y": 140,
         "w": "turn-02-w.webp",
         "k": "turn-02-k.webp"
       },
       {
-        "x": 160,
-        "y": 152,
+        "x": 234,
+        "y": 136,
         "w": "turn-03-w.webp",
         "k": "turn-03-k.webp"
       },
       {
-        "x": 144,
-        "y": 156,
+        "x": 288,
+        "y": 134,
         "w": "turn-04-w.webp",
         "k": "turn-04-k.webp"
       },
       {
-        "x": 134,
-        "y": 156,
+        "x": 354,
+        "y": 132,
         "w": "turn-05-w.webp",
         "k": "turn-05-k.webp"
       },
       {
-        "x": 142,
-        "y": 156,
+        "x": 378,
+        "y": 130,
         "w": "turn-06-w.webp",
         "k": "turn-06-k.webp"
       },
       {
-        "x": 168,
-        "y": 158,
+        "x": 308,
+        "y": 132,
         "w": "turn-07-w.webp",
         "k": "turn-07-k.webp"
       },
       {
-        "x": 212,
-        "y": 160,
+        "x": 250,
+        "y": 136,
         "w": "turn-08-w.webp",
         "k": "turn-08-k.webp"
       },
       {
-        "x": 270,
-        "y": 162,
+        "x": 204,
+        "y": 140,
         "w": "turn-09-w.webp",
         "k": "turn-09-k.webp"
       },
       {
-        "x": 338,
-        "y": 160,
+        "x": 174,
+        "y": 144,
         "w": "turn-10-w.webp",
         "k": "turn-10-k.webp"
       },
       {
-        "x": 364,
-        "y": 160,
+        "x": 162,
+        "y": 152,
         "w": "turn-11-w.webp",
         "k": "turn-11-k.webp"
       },
       {
-        "x": 292,
-        "y": 162,
+        "x": 164,
+        "y": 160,
         "w": "turn-12-w.webp",
         "k": "turn-12-k.webp"
       },
       {
-        "x": 230,
-        "y": 160,
+        "x": 186,
+        "y": 166,
         "w": "turn-13-w.webp",
         "k": "turn-13-k.webp"
       },
       {
-        "x": 182,
-        "y": 158,
+        "x": 170,
+        "y": 170,
         "w": "turn-14-w.webp",
         "k": "turn-14-k.webp"
       },
       {
-        "x": 150,
-        "y": 158,
+        "x": 160,
+        "y": 172,
         "w": "turn-15-w.webp",
         "k": "turn-15-k.webp"
       },
       {
-        "x": 136,
-        "y": 156,
+        "x": 168,
+        "y": 172,
         "w": "turn-16-w.webp",
         "k": "turn-16-k.webp"
       },
       {
-        "x": 140,
-        "y": 156,
+        "x": 192,
+        "y": 172,
         "w": "turn-17-w.webp",
         "k": "turn-17-k.webp"
       },
       {
-        "x": 160,
-        "y": 154,
+        "x": 234,
+        "y": 174,
         "w": "turn-18-w.webp",
         "k": "turn-18-k.webp"
       },
       {
-        "x": 144,
-        "y": 144,
+        "x": 288,
+        "y": 176,
         "w": "turn-19-w.webp",
         "k": "turn-19-k.webp"
       },
       {
-        "x": 134,
-        "y": 130,
+        "x": 354,
+        "y": 176,
         "w": "turn-20-w.webp",
         "k": "turn-20-k.webp"
       },
       {
-        "x": 142,
-        "y": 118,
+        "x": 378,
+        "y": 176,
         "w": "turn-21-w.webp",
         "k": "turn-21-k.webp"
       },
       {
-        "x": 170,
-        "y": 108,
+        "x": 308,
+        "y": 176,
         "w": "turn-22-w.webp",
         "k": "turn-22-k.webp"
       },
       {
-        "x": 212,
-        "y": 102,
+        "x": 250,
+        "y": 174,
         "w": "turn-23-w.webp",
         "k": "turn-23-k.webp"
       },
       {
-        "x": 270,
-        "y": 96,
+        "x": 204,
+        "y": 174,
         "w": "turn-24-w.webp",
         "k": "turn-24-k.webp"
       },
       {
-        "x": 338,
-        "y": 94,
+        "x": 174,
+        "y": 172,
         "w": "turn-25-w.webp",
         "k": "turn-25-k.webp"
       },
       {
-        "x": 364,
-        "y": 94,
+        "x": 162,
+        "y": 172,
         "w": "turn-26-w.webp",
         "k": "turn-26-k.webp"
       },
       {
-        "x": 292,
-        "y": 96,
+        "x": 164,
+        "y": 170,
         "w": "turn-27-w.webp",
         "k": "turn-27-k.webp"
       },
       {
-        "x": 230,
-        "y": 98,
+        "x": 186,
+        "y": 168,
         "w": "turn-28-w.webp",
         "k": "turn-28-k.webp"
       },
       {
-        "x": 182,
-        "y": 106,
+        "x": 170,
+        "y": 162,
         "w": "turn-29-w.webp",
         "k": "turn-29-k.webp"
       }

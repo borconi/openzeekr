@@ -125,7 +125,8 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
 
     val status by deps.vehicleState.state.collectAsState()
     val cfg by deps.config.config.collectAsState()
-    val caps by deps.capabilities.state.collectAsState()
+    val capabilitySnapshot by deps.capabilities.state.collectAsState()
+    val caps = capabilitySnapshot.forVehicle(cfg.vin)
     var info by remember { mutableStateOf<VehicleInfo?>(null) }
     var traffic by remember { mutableStateOf<com.openzeekr.app.net.model.TrafficReport?>(null) }
     // Keyed on the ACTIVE vin so switching cars re-fetches identity (hero card model/colour),

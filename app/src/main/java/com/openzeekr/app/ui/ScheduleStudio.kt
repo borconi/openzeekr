@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -66,6 +67,7 @@ internal class StudioScheduleState(
     val departuresSaving: Boolean,
     val departureLimitReached: Boolean,
     val departures: List<BookingTravelSetting>,
+    val showDepartures: Boolean,
 )
 
 internal class StudioScheduleActions(
@@ -77,6 +79,7 @@ internal class StudioScheduleActions(
     val onToggleDeparture: (BookingTravelSetting, Boolean) -> Unit,
     val onDeleteDeparture: (BookingTravelSetting) -> Unit,
     val onAddDeparture: () -> Unit,
+    val onEditDeparture: (BookingTravelSetting) -> Unit,
 )
 
 @Composable
@@ -112,7 +115,7 @@ internal fun StudioSchedule(s: StudioScheduleState, a: StudioScheduleActions, mo
         }
 
         // Departure plans: one block per plan, then the way to add one.
-        StudioCard {
+        if (s.showDepartures) StudioCard {
             StudioCardTitle(stringResource(R.string.sched_departure_header), stringResource(R.string.sched_departure_desc))
             when {
                 s.departuresLoading -> StudioLoadingRow()
@@ -123,6 +126,7 @@ internal fun StudioSchedule(s: StudioScheduleState, a: StudioScheduleActions, mo
                     StudioDeparture(
                         departureView(d), enabled = !s.departuresSaving,
                         onToggle = { on -> a.onToggleDeparture(d, on) }, onDelete = { a.onDeleteDeparture(d) },
+                        onEdit = { a.onEditDeparture(d) },
                     )
                 }
             }
@@ -140,10 +144,11 @@ internal fun StudioSchedule(s: StudioScheduleState, a: StudioScheduleActions, mo
 /** One departure plan: name over the time, its switch, the days it repeats on, what it warms up, and delete. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StudioDeparture(v: DepartureView, enabled: Boolean, onToggle: (Boolean) -> Unit, onDelete: () -> Unit) {
+private fun StudioDeparture(v: DepartureView, enabled: Boolean, onToggle: (Boolean) -> Unit, onDelete: () -> Unit, onEdit: () -> Unit) {
     val warmUp = listOfNotNull(
-        stringResource(R.string.sched_cabin_preheat).takeIf { v.cabinPreheat },
-        stringResource(R.string.sched_battery_preheat).takeIf { v.batteryPreheat },
+        stringResource(R.string.vehicle_climate).takeIf { v.climate },
+        stringResource(R.string.sched_seat_ventilation).takeIf { v.ventilation },
+        stringResource(R.string.sched_battery_maintenance).takeIf { v.batteryPreheat },
     ).joinToString(stringResource(R.string.sched_join_dot))
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // The name, the time and the switch are one control: a screen reader hears one switch.
@@ -168,6 +173,7 @@ private fun StudioDeparture(v: DepartureView, enabled: Boolean, onToggle: (Boole
                 }
                 if (warmUp.isNotEmpty()) Text(warmUp, fontSize = 12.5.sp, color = Brand.muted)
             }
+            StudioIconButton(Icons.Filled.Edit, stringResource(R.string.sched_edit_departure), enabled = enabled, onClick = onEdit)
             StudioIconButton(Icons.Filled.DeleteOutline, stringResource(R.string.sched_delete_cd), tint = Brand.crit, enabled = enabled, onClick = onDelete)
         }
     }
@@ -203,22 +209,22 @@ private fun StudioLoadingRow() {
 
 // ------------------------------------------------------------------------------------- new departure
 
-/** The "New departure" dialog in the Studio look. The state and the create call live in AddDepartureSheet. */
+/** Studio layout for the shared departure editor. */
 @Composable
-internal fun StudioAddDepartureDialog(
+internal fun StudioDepartureDialog(
+    title: String, saveLabel: String,
     name: String, onName: (String) -> Unit,
     /** "HH:mm". */
     time: String, onPickTime: () -> Unit,
     cycle: Boolean, onCycle: (Boolean) -> Unit,
     /** Indexed by day - 1 (day 1 = Monday). */
     dayLabels: List<String>, days: List<Int>, onToggleDay: (Int) -> Unit,
-    cabin: Boolean, onCabin: (Boolean) -> Unit,
-    preheat: Boolean, onPreheat: (Boolean) -> Unit,
-    canCreate: Boolean, onCreate: () -> Unit, onDismiss: () -> Unit,
+    comfortFields: @Composable () -> Unit,
+    canSave: Boolean, onSave: () -> Unit, onDismiss: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.sched_new_departure), fontFamily = Brand.display, fontWeight = FontWeight.SemiBold) },
+        title = { Text(title, fontFamily = Brand.display, fontWeight = FontWeight.SemiBold) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 StudioTextField(name, onName, stringResource(R.string.sched_name))
@@ -227,14 +233,13 @@ internal fun StudioAddDepartureDialog(
                         maxLines = 1, softWrap = false)
                 }
                 DepartureRepeatPicker(cycle, onCycle, dayLabels, days, onToggleDay)
-                StudioSwitchRow(stringResource(R.string.sched_cabin_preheat), cabin, onCheckedChange = onCabin)
-                StudioSwitchRow(stringResource(R.string.sched_battery_preheat), preheat, onCheckedChange = onPreheat)
+                comfortFields()
             }
         },
         confirmButton = {
-            TextButton(enabled = canCreate, onClick = onCreate,
+            TextButton(enabled = canSave, onClick = onSave,
                 colors = ButtonDefaults.textButtonColors(contentColor = Brand.accent, disabledContentColor = Brand.faint)) {
-                Text(stringResource(R.string.sched_create), fontWeight = FontWeight.SemiBold)
+                Text(saveLabel, fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {

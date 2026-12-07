@@ -777,6 +777,17 @@
     <string name="sched_time_none">-</string>
     <string name="sched_delete_cd">Delete</string>
     <string name="sched_new_departure">New departure</string>
+    <string name="sched_edit_departure">Edit departure</string>
+    <string name="sched_departure_updated">Departure updated</string>
+    <string name="sched_target_temp">Target temperature · %1$.1f °C</string>
+    <string name="sched_seat_ventilation">Seat ventilation</string>
+    <string name="sched_seat_front_left">Front left</string>
+    <string name="sched_seat_front_right">Front right</string>
+    <string name="sched_seat_rear_left">Second row left</string>
+    <string name="sched_seat_rear_right">Second row right</string>
+    <string name="sched_seat_off">Off</string>
+    <string name="sched_battery_maintenance">Battery temperature maintenance</string>
+    <string name="sched_pick_comfort">Turn on at least one comfort option.</string>
     <string name="sched_name">Name</string>
     <string name="sched_departure_time">Departure time</string>
     <string name="sched_repeat_on">Repeat on (pick at least one day)</string>

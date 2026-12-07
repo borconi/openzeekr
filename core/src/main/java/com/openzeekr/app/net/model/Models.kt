@@ -1188,6 +1188,7 @@ data class VehicleCapabilities(
      * never show a rear vent button the car lacks.
      */
     val rearSeatCoolConfirmed: Boolean = false,
+    val departure: DepartureCapabilities = DepartureCapabilities(),
 ) {
     private fun has(vararg keys: String): Boolean =
         !known || keys.any { k -> codes.any { it.contains(k, ignoreCase = true) } }
@@ -1291,9 +1292,41 @@ object VehicleCapabilityParse {
             (o["paramCode"] as? JsonPrimitive)?.contentOrNull == "new_seat_ventilation_position" &&
                 (pos == "second_row_left" || pos == "second_row_right")
         }
+        val functions = beans.mapNotNull { (it["functionCode"] as? JsonPrimitive)?.contentOrNull }.toSet()
+        fun valuesFor(parameter: String) = beans.mapNotNull { bean ->
+            if ((bean["paramCode"] as? JsonPrimitive)?.contentOrNull == parameter)
+                (bean["paramValueCode"] as? JsonPrimitive)?.contentOrNull else null
+        }.toSet()
+        val positions = valuesFor("new_seat_ventilation_position")
+        val departureClimate = "air_conditioner" in functions || beans.any { bean ->
+            val function = (bean["functionCode"] as? JsonPrimitive)?.contentOrNull
+            val parameter = (bean["paramCode"] as? JsonPrimitive)?.contentOrNull
+            val value = (bean["paramValueCode"] as? JsonPrimitive)?.contentOrNull
+            function == "remote_climate_control" &&
+                (parameter == "air_conditioner" || (parameter == "control_device" && value == "air_conditioner"))
+        }
+        // The trip editor offers four positions. Newer capability responses enumerate them,
+        // and older responses use the individual C_PAA function codes.
+        val departureSeats = if (positions.isNotEmpty()) buildSet {
+            if ("main_driver_seat" in positions) add(DepartureSeat.FRONT_LEFT)
+            if ("copilot_seat" in positions) add(DepartureSeat.FRONT_RIGHT)
+            if ("second_row_left" in positions) add(DepartureSeat.REAR_LEFT)
+            if ("second_row_right" in positions) add(DepartureSeat.REAR_RIGHT)
+        } else buildSet {
+            if ("C_PAA_2_1" in functions) add(DepartureSeat.FRONT_LEFT)
+            if ("C_PAA_2_2" in functions) add(DepartureSeat.FRONT_RIGHT)
+            if ("C_PAA_2_3" in functions) add(DepartureSeat.REAR_LEFT)
+            if ("C_PAA_2_4" in functions) add(DepartureSeat.REAR_RIGHT)
+        }
         return VehicleCapabilities(
             codes, sunroofConfirmed = sunroof, sunshadeConfirmed = sunshade, seatCoolConfirmed = seatCool,
             rearSeatCoolConfirmed = rearSeatCool,
+            departure = DepartureCapabilities(
+                supported = "C_ZAO_1" in functions,
+                climate = departureClimate,
+                ventilatedSeats = departureSeats,
+                rightHandDrive = "Right_Rudder_Car" in valuesFor("Vehicle_Direction"),
+            ),
         )
     }
 }

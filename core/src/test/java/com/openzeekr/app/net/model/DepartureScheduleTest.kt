@@ -1,5 +1,7 @@
 package com.openzeekr.app.net.model
 
+import com.openzeekr.app.remote.CapabilityHolder
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -46,5 +48,86 @@ class DepartureScheduleTest {
         assertEquals(4, written.btId)
         assertEquals(0, written.sts)
         assertEquals(legacy.cycleTimes, written.cycleTimes)
+    }
+
+    @Test
+    fun tripCapabilitiesUseTheSupportedScheduleTypeAndIndividualSeatPositions() {
+        val capabilities = VehicleCapabilityParse.parse(Json.parseToJsonElement("""
+            [
+              {"functionCode":"C_ZAO_1"},
+              {"functionCode":"remote_climate_control","paramCode":"control_device","paramValueCode":"air_conditioner"},
+              {"paramCode":"Vehicle_Direction","paramValueCode":"Right_Rudder_Car"},
+              {"paramCode":"new_seat_ventilation_position","paramValueCode":"main_driver_seat"},
+              {"paramCode":"new_seat_ventilation_position","paramValueCode":"second_row_right"},
+              {"paramCode":"new_seat_ventilation_position","paramValueCode":"third_row_left"}
+            ]
+        """.trimIndent())).departure
+        assertTrue(capabilities.supported)
+        assertTrue(capabilities.climate)
+        assertTrue(capabilities.rightHandDrive)
+        assertEquals(setOf(DepartureSeat.FRONT_LEFT, DepartureSeat.REAR_RIGHT), capabilities.ventilatedSeats)
+    }
+
+    @Test
+    fun genericVentilationAndLegacyTravelDoNotEnableUnconfirmedOptions() {
+        val capabilities = VehicleCapabilityParse.parse(Json.parseToJsonElement("""
+            [
+              {"functionCode":"booking_travel_2"},
+              {"functionCode":"remote_climate_control","paramCode":"control_device","paramValueCode":"seat_ventilation"}
+            ]
+        """.trimIndent())).departure
+        assertFalse(capabilities.supported)
+        assertFalse(capabilities.climate)
+        assertTrue(capabilities.ventilatedSeats.isEmpty())
+        assertFalse(VehicleCapabilities.UNKNOWN.departure.supported)
+    }
+
+    @Test
+    fun aCapabilitySnapshotCannotEnableOptionsForAnotherCar() {
+        val capabilities = VehicleCapabilities(setOf("C_ZAO_1"), departure = DepartureCapabilities(supported = true))
+        val snapshot = CapabilityHolder.Snapshot("first", capabilities)
+        assertTrue(snapshot.forVehicle("first").departure.supported)
+        assertFalse(snapshot.forVehicle("second").departure.supported)
+    }
+
+    @Test
+    fun creatingAScheduleSendsTheSelectedTemperatureAndOnlyConfirmedSeats() {
+        val comfort = DepartureComfort(true, 22.5f, mapOf(
+            DepartureSeat.FRONT_LEFT to 2, DepartureSeat.REAR_LEFT to 3,
+        ), false)
+        val equipment = DepartureCapabilities(
+            supported = true, climate = true,
+            ventilatedSeats = setOf(DepartureSeat.FRONT_LEFT, DepartureSeat.REAR_RIGHT),
+            rightHandDrive = true,
+        )
+        val schedule = saveDepartureSchedule(null, "Work", time, emptySet(), comfort, equipment, mondayMorning)
+        assertEquals(TravelClimateSetting(10, 1, "22.5"), schedule.csSetting)
+        assertEquals(0, schedule.preHeatSts)
+        assertEquals(listOf(
+            TravelSeatSetting(duration = 10, level = 2, location = 2, sts = 1),
+            TravelSeatSetting(duration = 10, level = 10, location = 5, sts = 0),
+        ), schedule.ventiSettings)
+    }
+
+    @Test
+    fun editingAnExistingPlanPreservesUnexposedOptionsAndIndependentWeekdayTimes() {
+        val original = newDepartureSchedule("Work", time, setOf(1, 3), false, true, mondayMorning).copy(
+            btId = 4, sts = 0,
+            cycleTimes = listOf(CycleTime(1, 1, "07:30:00"), CycleTime(3, 1, "08:05:00")),
+            heatSettings = listOf(TravelSeatSetting(duration = 12, level = 2, location = 1, sts = 1)),
+        )
+        val updated = saveDepartureSchedule(
+            original, "New name", time, setOf(1, 3),
+            DepartureComfort(false, 24f, emptyMap(), true),
+            DepartureCapabilities(supported = true),
+            mondayMorning.plusHours(1),
+        )
+        assertEquals("2026:12:09:08:05:00", updated.temporaryTime)
+        assertEquals(original.cycleTimes, updated.cycleTimes)
+        assertEquals(original.csSetting, updated.csSetting)
+        assertEquals(original.heatSettings, updated.heatSettings)
+        assertEquals(original.btId, updated.btId)
+        assertEquals(original.sts, updated.sts)
+        assertEquals(1, updated.preHeatSts)
     }
 }

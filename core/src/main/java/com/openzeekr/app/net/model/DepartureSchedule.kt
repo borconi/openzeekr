@@ -15,6 +15,29 @@ private val TRAVEL_TIME = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT)
 private val TRAVEL_DATE_TIME = DateTimeFormatter.ofPattern("uuuu:MM:dd:HH:mm:ss", Locale.ROOT)
 private val HEAT_LOCATIONS = listOf(1, 2, 3, 5)
 private val VENTILATION_LOCATIONS = listOf(1, 2)
+const val DEFAULT_DEPARTURE_TEMPERATURE = 22.0f
+const val MIN_DEPARTURE_TEMPERATURE = 16.0f
+const val MAX_DEPARTURE_TEMPERATURE = 28.0f
+
+enum class DepartureSeat(val leftHandDriveLocation: Int, val rightHandDriveLocation: Int) {
+    FRONT_LEFT(1, 2), FRONT_RIGHT(2, 1), REAR_LEFT(3, 3), REAR_RIGHT(5, 5);
+
+    fun location(rightHandDrive: Boolean) = if (rightHandDrive) rightHandDriveLocation else leftHandDriveLocation
+}
+
+data class DepartureCapabilities(
+    val supported: Boolean = false,
+    val climate: Boolean = false,
+    val ventilatedSeats: Set<DepartureSeat> = emptySet(),
+    val rightHandDrive: Boolean = false,
+)
+
+data class DepartureComfort(
+    val climateEnabled: Boolean,
+    val temperature: Float,
+    val ventilationLevels: Map<DepartureSeat, Int>,
+    val batteryMaintenance: Boolean,
+)
 
 // Older OpenZeekr builds used the Once code even when they sent active weekdays.
 val BookingTravelSetting.isCycleDeparture: Boolean
@@ -46,11 +69,67 @@ fun newDepartureSchedule(
     )
 }
 
+/** Change the exposed settings while retaining fields and unedited timing from existing plans. */
+fun saveDepartureSchedule(
+    existing: BookingTravelSetting?,
+    name: String,
+    time: LocalTime,
+    repeatDays: Set<Int>,
+    comfort: DepartureComfort,
+    equipment: DepartureCapabilities,
+    now: LocalDateTime = LocalDateTime.now(),
+): BookingTravelSetting {
+    require(equipment.supported)
+    val plan = newDepartureSchedule(name, time, repeatDays, comfort.batteryMaintenance, false, now)
+    val timingUnchanged = existing?.departureTime == time && existing.departureDays == repeatDays
+    val base = existing?.copy(
+        name = plan.name,
+        bookingType = plan.bookingType,
+        temporaryTime = if (timingUnchanged) existing.temporaryTime else plan.temporaryTime,
+        cycleTimes = if (timingUnchanged) existing.cycleTimes else plan.cycleTimes,
+        preHeatSts = plan.preHeatSts,
+    ) ?: plan
+    val climate = if (equipment.climate) {
+        require(comfort.temperature in MIN_DEPARTURE_TEMPERATURE..MAX_DEPARTURE_TEMPERATURE)
+        TravelClimateSetting(
+            duration = base.csSetting?.duration ?: 10,
+            sts = if (comfort.climateEnabled) 1 else 0,
+            temp = String.format(Locale.ROOT, "%.1f", comfort.temperature),
+        )
+    } else base.csSetting
+    val ventilation = if (equipment.ventilatedSeats.isEmpty()) base.ventiSettings else {
+        val locations = equipment.ventilatedSeats.map { it.location(equipment.rightHandDrive) }.toSet()
+        val preserved = existing?.ventiSettings.orEmpty().filterNot { it.location in locations }
+        preserved + equipment.ventilatedSeats.map { seat ->
+            val location = seat.location(equipment.rightHandDrive)
+            val level = comfort.ventilationLevels[seat] ?: 0
+            require(level in 0..3)
+            TravelSeatSetting(
+                duration = existing?.ventiSettings?.firstOrNull { it.location == location }?.duration ?: 10,
+                level = if (level == 0) 10 else level,
+                location = location,
+                sts = if (level == 0) 0 else 1,
+            )
+        }
+    }
+    return base.copy(csSetting = climate, ventiSettings = ventilation).prepareDepartureForWrite(now)
+}
+
+val BookingTravelSetting.departureDays: Set<Int>
+    get() = cycleTimes.filter { it.sts == 1 && it.day in WEEKDAYS }.mapTo(mutableSetOf()) { it.day }
+
+val BookingTravelSetting.departureTime: LocalTime?
+    get() = cycleTimes.firstOrNull { it.sts == 1 && it.day in WEEKDAYS }?.time
+        ?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
+        ?: runCatching { LocalDateTime.parse(temporaryTime, TRAVEL_DATE_TIME).toLocalTime() }.getOrNull()
+
 /** Keeps existing comfort settings and fills the blocks required by the write API. */
 fun BookingTravelSetting.prepareDepartureForWrite(now: LocalDateTime = LocalDateTime.now()): BookingTravelSetting {
     val enabledDays = cycleTimes.filter { it.sts == 1 && it.day in WEEKDAYS }
-    val repeatTime = enabledDays.firstOrNull()?.time?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
-    val anchor = repeatTime?.let { nextDepartureAnchor(enabledDays.map { day -> day.day }.toSet(), it, now) }
+    val anchor = enabledDays.mapNotNull { day ->
+        val time = runCatching { LocalTime.parse(day.time) }.getOrNull() ?: return@mapNotNull null
+        nextWeeklyDeparture(day.day, time, now)
+    }.minOrNull()?.format(TRAVEL_DATE_TIME)
         ?: temporaryTime.ifBlank { TRAVEL_TEMP_PLACEHOLDER }
     return copy(
         bookingType = if (enabledDays.isNotEmpty()) BOOKING_TYPE_CYCLE else bookingType,
@@ -72,10 +151,12 @@ private fun nextDepartureAnchor(days: Set<Int>, time: LocalTime, now: LocalDateT
         val today = date.atTime(time)
         if (today.isAfter(now)) today else today.plusDays(1)
     } else {
-        days.minOf { day ->
-            val candidate = date.with(TemporalAdjusters.nextOrSame(DayOfWeek.of(day))).atTime(time)
-            if (candidate.isAfter(now)) candidate else candidate.plusWeeks(1)
-        }
+        days.minOf { day -> nextWeeklyDeparture(day, time, now) }
     }
     return departure.format(TRAVEL_DATE_TIME)
+}
+
+private fun nextWeeklyDeparture(day: Int, time: LocalTime, now: LocalDateTime): LocalDateTime {
+    val candidate = now.toLocalDate().with(TemporalAdjusters.nextOrSame(DayOfWeek.of(day))).atTime(time)
+    return if (candidate.isAfter(now)) candidate else candidate.plusWeeks(1)
 }

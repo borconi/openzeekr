@@ -95,7 +95,7 @@ object CarCatalog {
             PaintColor("Forest Green", c(0x2B4437), "Metallic", recolor = floatArrayOf(0.210f, 0.317f, 0.258f)),
         ), bodyAsset = "cars/7gt_body.png", detailsAsset = "cars/7gt_details.png"),
         // Approximate display values for the factory 009 finishes.
-        CarModel("009", "Zeekr 009", "open-art/hero3d/009/body-w.webp", listOf(
+        CarModel("009", "Zeekr 009", "bundled-cars/hero3d/009/body-w.webp", listOf(
             PaintColor("Crystal White", c(0xEEEFF1), "Pearl"),
             PaintColor("Phantom Black", c(0x20242A), "Metallic"),
             PaintColor("Electric Blue", c(0x6F89A0), "Pearl"),

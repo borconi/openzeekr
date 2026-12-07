@@ -190,7 +190,7 @@ object Hero3dAssets {
     fun available(ctx: Context, modelKey: String): Boolean = packDirectory(ctx, packKey(modelKey)) != null
 
     private fun packDirectory(ctx: Context, key: String): String? =
-        listOf("$HERO3D_ROOT/$key", "open-art/hero3d/$key").firstOrNull { dir ->
+        listOf("$HERO3D_ROOT/$key", "bundled-cars/hero3d/$key").firstOrNull { dir ->
             runCatching { ctx.assets.open("$dir/manifest.json").close() }.isSuccess
         }
 

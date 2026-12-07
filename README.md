@@ -225,11 +225,9 @@ never published. Drop your own transparent white PNG/WebP per model into
 `app/src/main/assets/cars/` as `car_{001,x,7x,7gt,9x}.webp`. If absent, the hero simply
 shows the coloured card with no car — the app still builds and runs.
 
-The Zeekr 009 includes a paintable single-view fallback under
-[`assets/open-art/hero3d/009`](app/src/main/assets/open-art/hero3d/009/LICENSE.txt),
-based on Ethan Llamas's CC BY-SA 4.0 photograph. To use a locally supplied 009
-turntable, place its render pack in `app/src/main/assets/cars/hero3d/009/` with
-a `manifest.json`; it takes precedence over the bundled artwork.
+The Zeekr 009 includes a paintable 360° render pack in every build. Its WebP
+frames were rendered in Blender from imperza911's licensed 2024 model and use
+[separate artwork terms](app/src/main/assets/bundled-cars/hero3d/009/LICENSE.txt).
 
 ## Signing (`X-SIGNATURE`)
 

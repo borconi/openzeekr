@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Luggage
 import androidx.compose.material.icons.filled.Power
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -56,16 +57,19 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -105,6 +109,7 @@ import com.openzeekr.app.net.model.VehicleInfo
 import com.openzeekr.app.net.model.VehicleStatusBean
 import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.remote.Command
+import com.openzeekr.app.remote.DEFAULT_FRIDGE_DURATION_MINUTES
 import com.openzeekr.app.ui.theme.Brand
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -223,10 +228,19 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
         mutableStateOf(fridgeProtocol == FridgeProtocol.ZAE)
     }
     var fridgeDuration by remember(cfg.vin, fridgeProtocol) { mutableStateOf<Int?>(null) }
+    var fridgeTimerDraft by remember(cfg.vin, fridgeProtocol) { mutableStateOf<Int?>(null) }
+    var fridgeStatusRefresh by remember(cfg.vin, fridgeProtocol) { mutableIntStateOf(0) }
     var fridgeLoading by remember(cfg.vin, fridgeProtocol) { mutableStateOf(fridgeProtocol == FridgeProtocol.ZAJ) }
     var fridgeSending by remember(cfg.vin) { mutableStateOf(false) }
     var fridgeError by remember(cfg.vin, showFridge) { mutableStateOf<String?>(null) }
-    LaunchedEffect(cfg.vin, fridgeProtocol) {
+    fun openFridge() {
+        showFridge = true
+        if (fridgeProtocol == FridgeProtocol.ZAJ && !fridgeLoading && !fridgeSending) {
+            fridgeLoading = true
+            fridgeStatusRefresh++
+        }
+    }
+    LaunchedEffect(cfg.vin, fridgeProtocol, fridgeStatusRefresh) {
         if (fridgeProtocol == FridgeProtocol.ZAJ) {
             when (val result = deps.control.fridgeStatus()) {
                 is CallResult.Ok -> {
@@ -391,7 +405,7 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
                     onFlash = { heroFx.onCommand(scope, Command.FLASH); fire(ctx.getString(R.string.vehicle_flash)) { deps.vehicleControl.send(Command.FLASH) } },
                     onFlashHonk = { heroFx.onCommand(scope, Command.FLASH_HORN); fire(ctx.getString(R.string.vehicle_action_locate)) { deps.vehicleControl.send(Command.FLASH_HORN) } },
                     onFrunk = { heroFx.onCommand(scope, Command.FRONT_TRUNK); fire(ctx.getString(R.string.vehicle_frunk)) { deps.vehicleControl.send(Command.FRONT_TRUNK) } },
-                    onFridge = { showFridge = true },
+                    onFridge = ::openFridge,
                     // Same command and the same remembered value as the limit control in the charging sheet.
                     onChargeLimit = { pct ->
                         fire(ctx.getString(R.string.vehicle_action_charge)) {
@@ -453,7 +467,7 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
                         fire(trunkLabel) { deps.vehicleControl.send(trunkCmd) }
                     }
                 }
-                if (caps.fridge) add { Ctl(Icons.Filled.Kitchen, stringResource(R.string.vehicle_fridge), tint = Brand.accent, active = fridgeOn, modifier = Modifier.weight(1f)) { showFridge = true } }
+                if (caps.fridge) add { Ctl(Icons.Filled.Kitchen, stringResource(R.string.vehicle_fridge), tint = Brand.accent, active = fridgeOn, modifier = Modifier.weight(1f), onClick = ::openFridge) }
                 if (caps.frunk) add { Ctl(Icons.Filled.Inventory2, stringResource(R.string.vehicle_frunk), modifier = Modifier.weight(1f)) { heroFx.onCommand(scope, Command.FRONT_TRUNK); fire(ctx.getString(R.string.vehicle_frunk)) { deps.vehicleControl.send(Command.FRONT_TRUNK) } } }
             }
             tiles.chunked(4).forEach { rowTiles ->
@@ -543,26 +557,34 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
         initialTemp = fridgeTemp,
         initialThermostat = fridgeThermostat,
         showThermostat = fridgeProtocol == FridgeProtocol.ZAE || caps.fridgeThermostat,
+        durationMinutes = if (fridgeProtocol == FridgeProtocol.ZAJ) {
+            fridgeTimerDraft.takeUnless { fridgeOn } ?: fridgeDuration ?: DEFAULT_FRIDGE_DURATION_MINUTES
+        } else null,
         busy = fridgeLoading || fridgeSending,
         error = fridgeError,
+        onTimerDraft = { fridgeTimerDraft = it },
         onTempChange = { temp ->
             if (fridgeProtocol == FridgeProtocol.ZAE) writeFridgeTemp(ctx, temp)
         },
-        onCmd = { on, temp, thermostat ->
-            if (!fridgeSending) {
+        onCmd = { on, temp, thermostat, duration ->
+            if (!fridgeLoading && !fridgeSending) {
                 fridgeSending = true
                 fridgeError = null
                 val fridgeVin = cfg.vin
                 scope.launch {
                     try {
                         if (deps.config.current().vin != fridgeVin) return@launch
-                        val result = deps.control.sendFridge(fridgeProtocol, on, temp, thermostat, fridgeDuration)
+                        val result = deps.control.sendFridge(fridgeProtocol, on, temp, thermostat, duration)
                         if (deps.config.current().vin != fridgeVin) return@launch
                         when (result) {
                             is CallResult.Ok -> {
                                 fridgeOn = on
                                 fridgeTemp = temp
                                 fridgeThermostat = thermostat
+                                if (on && duration != null) {
+                                    fridgeDuration = duration
+                                    fridgeTimerDraft = null
+                                }
                                 if (fridgeProtocol == FridgeProtocol.ZAE) writeFridgeOn(ctx, on)
                             }
                             is CallResult.Err -> fridgeError = result.message
@@ -1147,21 +1169,24 @@ private fun ClimateSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FridgeSheet(
+internal fun FridgeSheet(
     isOn: Boolean,
     initialTemp: Double,
     initialThermostat: Boolean,
     showThermostat: Boolean,
+    durationMinutes: Int?,
     busy: Boolean,
     error: String?,
+    onTimerDraft: (Int) -> Unit,
     onTempChange: (Double) -> Unit,
-    onCmd: (Boolean, Double, Boolean) -> Unit,
+    onCmd: (Boolean, Double, Boolean, Int?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var temp by remember(initialTemp) { mutableStateOf(initialTemp) }
     var constTemp by remember(initialThermostat) { mutableStateOf(initialThermostat) }
     var pendingUpdate by remember { mutableStateOf(false) }
+    var showTimer by remember { mutableStateOf(false) }
     fun setTemperature(value: Double) {
         if (busy || value !in -6.0..50.0) return
         temp = value
@@ -1176,14 +1201,30 @@ private fun FridgeSheet(
     fun togglePower() {
         if (busy) return
         pendingUpdate = false
-        onCmd(!isOn, temp, constTemp)
+        onCmd(!isOn, temp, constTemp, durationMinutes)
     }
-    // Coalesce temperature and thermostat edits. Power taps send exactly one request.
-    LaunchedEffect(temp, constTemp, pendingUpdate) {
-        if (!pendingUpdate) return@LaunchedEffect
+    // Coalesce temperature and thermostat edits. Power and timer changes send immediately.
+    LaunchedEffect(temp, constTemp, pendingUpdate, showTimer) {
+        if (!pendingUpdate || showTimer) return@LaunchedEffect
         delay(600)
         pendingUpdate = false
-        onCmd(true, temp, constTemp)
+        onCmd(true, temp, constTemp, durationMinutes)
+    }
+    if (showTimer && durationMinutes != null) {
+        FridgeTimerDialog(durationMinutes, busy, onDismiss = { showTimer = false }) { selectedMinutes ->
+            showTimer = false
+            if (isOn) {
+                pendingUpdate = false
+                onCmd(true, temp, constTemp, selectedMinutes)
+            } else {
+                onTimerDraft(selectedMinutes)
+            }
+        }
+    }
+    val timerButton: @Composable () -> Unit = {
+        if (durationMinutes != null) {
+            FridgeTimerButton(durationMinutes, enabled = !busy, onClick = { showTimer = true })
+        }
     }
     if (Brand.isStudio) {
         StudioSheet(onDismiss, stringResource(R.string.vehicle_refrigerator)) {
@@ -1195,6 +1236,7 @@ private fun FridgeSheet(
                 onConstTemp = ::setThermostat,
                 onPower = ::togglePower,
             )
+            timerButton()
             if (busy) CircularProgressIndicator(Modifier.size(20.dp))
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
@@ -1230,10 +1272,58 @@ private fun FridgeSheet(
                 }
                 CabinActionButton(Icons.Filled.PowerSettingsNew, stringResource(R.string.vehicle_fridge), isOn, Brand.good, ::togglePower)
             }
+            timerButton()
             if (busy) CircularProgressIndicator(Modifier.size(20.dp))
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
     }
+}
+
+@Composable
+private fun FridgeTimerButton(durationMinutes: Int, enabled: Boolean, onClick: () -> Unit) {
+    val duration = if (durationMinutes % 60 == 0) {
+        stringResource(R.string.vehicle_countdown_hours, durationMinutes / 60)
+    } else {
+        stringResource(R.string.vehicle_fridge_timer_minutes, durationMinutes)
+    }
+    OutlinedButton(onClick, modifier = Modifier.fillMaxWidth(), enabled = enabled) {
+        Text(stringResource(R.string.vehicle_fridge_timer_setting, duration))
+    }
+}
+
+@Composable
+private fun FridgeTimerDialog(
+    durationMinutes: Int,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (Int) -> Unit,
+) {
+    val hourRange = 1..24
+    var hours by remember { mutableIntStateOf((durationMinutes / 60f).roundToInt().coerceIn(hourRange)) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.vehicle_fridge_timer)) },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(stringResource(R.string.vehicle_countdown_hours, hours))
+                Slider(
+                    value = hours.toFloat(),
+                    onValueChange = { hours = it.roundToInt() },
+                    valueRange = hourRange.first.toFloat()..hourRange.last.toFloat(),
+                    steps = hourRange.last - hourRange.first - 1,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(hours * 60) }, enabled = !busy) {
+                Text(stringResource(R.string.nav_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.nav_cancel)) }
+        },
+    )
 }
 
 @Composable

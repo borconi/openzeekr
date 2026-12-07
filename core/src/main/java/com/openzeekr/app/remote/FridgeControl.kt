@@ -8,6 +8,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import java.util.Locale
 
+const val DEFAULT_FRIDGE_DURATION_MINUTES = 60
+
 data class FridgeStatus(
     val on: Boolean?,
     val targetTemperature: Double?,
@@ -52,7 +54,7 @@ internal fun FridgeProtocol.command(
         FridgeProtocol.ZAJ -> {
             val command = if (on) Command.FRIDGE_ADVANCED_ON else Command.FRIDGE_ADVANCED_OFF
             // Stock uses one hour when the fridge has no saved duration.
-            val duration = durationMinutes?.takeIf { it > 0 } ?: 60
+            val duration = durationMinutes?.takeIf { it > 0 } ?: DEFAULT_FRIDGE_DURATION_MINUTES
             command to listOf(
                 ServiceParameter("temp", temp),
                 ServiceParameter("duration", duration.toString()),

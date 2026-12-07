@@ -396,6 +396,9 @@
     <string name="vehicle_fridge_holding">Holding target</string>
     <string name="vehicle_fridge_running">Running</string>
     <string name="vehicle_fridge_off">Off</string>
+    <string name="vehicle_fridge_timer">Fridge timer</string>
+    <string name="vehicle_fridge_timer_setting">Timer · %1$s</string>
+    <string name="vehicle_fridge_timer_minutes">%1$d min</string>
     <string name="vehicle_fridge_set_temp">Set the temperature (−6 to 50 °C)</string>
     <string name="vehicle_const_temp">Const. temp</string>
     <string name="vehicle_defrost">Defrost</string>

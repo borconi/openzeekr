@@ -333,7 +333,7 @@
     <string name="vehicle_fridge_holding">Célt tart</string>
     <string name="vehicle_fridge_running">Fut</string>
     <string name="vehicle_fridge_off">Ki</string>
-    <string name="vehicle_fridge_set_temp">Állítsd be a hőmérsékletet (−6 és 50 °C között)</string>
+    <string name="vehicle_fridge_set_temp">Állítsd be a hőmérsékletet (%1$d és %2$d °C között)</string>
     <string name="vehicle_const_temp">Áll. hőm.</string>
     <string name="vehicle_defrost">Jégmentesítés</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->

@@ -211,33 +211,40 @@ internal fun StudioWindowsSheet(
 
 @Composable
 internal fun ColumnScope.StudioFridgeBody(
-    temp: Double, on: Boolean, constTemp: Boolean,
+    on: Boolean, constTemp: Boolean,
+    displayTemperature: String, temperatureLabel: String,
+    targetLabel: String, rangeLabel: String, modePicker: @Composable () -> Unit,
+    showThermostat: Boolean, canDecrease: Boolean, canIncrease: Boolean,
     onMinus: () -> Unit, onPlus: () -> Unit, onConstTemp: (Boolean) -> Unit, onPower: () -> Unit,
 ) {
-    // Set-point and the power button.
+    // Temperature display and the power button.
     StudioCard(radius = 28.dp, padding = PaddingValues(20.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(stringResource(if (on) (if (constTemp) R.string.vehicle_fridge_holding else R.string.vehicle_fridge_running) else R.string.vehicle_fridge_off),
                     fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = if (on) Brand.accent else Brand.muted)
-                Text(stringResource(R.string.vehicle_celsius, temp.toInt()), fontFamily = Brand.display, fontSize = 56.sp, lineHeight = 60.sp,
+                Text(temperatureLabel, fontSize = 12.5.sp, color = Brand.muted)
+                Text(displayTemperature, fontFamily = Brand.display, fontSize = 56.sp, lineHeight = 60.sp,
                     fontWeight = FontWeight.Bold, letterSpacing = (-1.5).sp, color = Brand.text, maxLines = 1, softWrap = false)
             }
             StudioPowerButton(on, stringResource(if (on) R.string.vehicle_climate_stop else R.string.vehicle_climate_start), onPower)
         }
     }
     StudioCard {
-        Text(stringResource(R.string.vehicle_fridge_set_temp), fontSize = 13.sp, color = Brand.muted)
+        modePicker()
+        Text(rangeLabel, fontSize = 13.sp, color = Brand.muted)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             StudioStepper(
-                stringResource(R.string.vehicle_celsius, temp.toInt()),
+                targetLabel,
                 stringResource(R.string.vehicle_step_minus), stringResource(R.string.vehicle_step_plus),
                 stringResource(R.string.vehicle_temp_lower_cd), stringResource(R.string.vehicle_temp_raise_cd),
-                minusEnabled = temp > -6.0, plusEnabled = temp < 50.0, onMinus = onMinus, onPlus = onPlus,
+                minusEnabled = canDecrease, plusEnabled = canIncrease, onMinus = onMinus, onPlus = onPlus,
             )
         }
-        StudioDivider()
-        StudioSwitchRow(stringResource(R.string.vehicle_const_temp), constTemp, icon = Icons.Filled.AcUnit, onCheckedChange = onConstTemp)
+        if (showThermostat) {
+            StudioDivider()
+            StudioSwitchRow(stringResource(R.string.vehicle_const_temp), constTemp, icon = Icons.Filled.AcUnit, onCheckedChange = onConstTemp)
+        }
     }
 }
 

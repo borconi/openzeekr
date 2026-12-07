@@ -8,11 +8,13 @@ import android.os.Build
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import com.openzeekr.app.Deps
+import com.openzeekr.app.net.model.VehicleInfo
 import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.ui.CarCatalog
 import com.openzeekr.app.ui.H3Layer
 import com.openzeekr.app.ui.H3Pack
 import com.openzeekr.app.ui.Hero3dAssets
+import com.openzeekr.app.ui.heroRenderKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -32,7 +34,7 @@ import kotlin.math.roundToInt
  */
 object WearCarPicture {
     /** Bump when the way the picture is composed changes, so watches drop their stored copy. */
-    private const val VERSION = 1
+    private const val VERSION = 2
 
     /** Width of the picture sent to the watch, in pixels: enough for a 480 px round screen at 80 % width. */
     private const val TARGET_WIDTH = 400
@@ -44,7 +46,7 @@ object WearCarPicture {
     private var cached: ByteArray? = null
 
     /** Which car the active VIN is (model and paint names as the cloud reports them), and when that was read. */
-    private class Identity(val vin: String, val at: Long, val model: String?, val colorName: String?)
+    private class Identity(val vin: String, val at: Long, val info: VehicleInfo)
     private var identity: Identity? = null
     private const val IDENTITY_TTL_MS = 12 * 60 * 60 * 1000L
 
@@ -55,7 +57,8 @@ object WearCarPicture {
     suspend fun reply(ctx: Context, deps: Deps, knownId: String): ByteArray? {
         // The watch asks every time its app comes to the front; a car's model and paint do not change, so the
         // cloud is asked once per car and then only again after a long while.
-        val vin = deps.config.current().vin
+        val config = deps.config.current()
+        val vin = config.vin
         val now = System.currentTimeMillis()
         val known = synchronized(this) { identity?.takeIf { it.vin == vin && now - it.at < IDENTITY_TTL_MS } }
         val who = known ?: run {
@@ -63,18 +66,19 @@ object WearCarPicture {
                 is CallResult.Ok -> r.value
                 is CallResult.Err -> null
             } ?: return null
-            Identity(vin, now, info.model, info.colorName).also { synchronized(this) { identity = it } }
+            Identity(vin, now, info).also { synchronized(this) { identity = it } }
         }
-        val info = who
-        val model = CarCatalog.forModel(info.model)
+        val info = who.info
+        val model = CarCatalog.forModel(info.model, info.appModelCode, info.appInnerCode)
+        val renderKey = model.heroRenderKey(config.vehicleGrilleOverrides[vin] ?: info.grilleFinish)
         // No rendered pack for this model: say so (an empty id), so a watch that still shows another car's
         // picture - the user switched cars - drops it.
-        if (!Hero3dAssets.available(ctx, model.key)) return WearCarImage("", null, null).encode()
-        val paint = CarCatalog.colorFor(model, info.colorName)
-        val id = "${Hero3dAssets.packKey(model.key)}|${Integer.toHexString(paint.color.toArgb())}|v$VERSION"
+        if (!Hero3dAssets.available(ctx, renderKey)) return WearCarImage("", null, null).encode()
+        val paint = CarCatalog.colorFor(model, info.colorName, info.alternatePaintValues, config.vehiclePaintOverrides[vin])
+        val id = "${Hero3dAssets.packKey(renderKey)}|${Integer.toHexString(paint.color.toArgb())}|v$VERSION"
         if (id == knownId) return WearCarImage(id, null, null).encode()
         synchronized(this) { if (cachedId == id) cached?.let { return it } }
-        val pack = Hero3dAssets.load(ctx, model.key, paint.color) ?: return null
+        val pack = Hero3dAssets.load(ctx, renderKey, paint.color) ?: return null
         val bytes = withContext(Dispatchers.Default) { runCatching { compose(pack, id) }.getOrNull() } ?: return null
         synchronized(this) { cachedId = id; cached = bytes }
         return bytes

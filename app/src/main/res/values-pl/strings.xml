@@ -333,7 +333,7 @@
     <string name="vehicle_fridge_holding">Utrzymuje temperaturę docelową</string>
     <string name="vehicle_fridge_running">Działa</string>
     <string name="vehicle_fridge_off">Wył.</string>
-    <string name="vehicle_fridge_set_temp">Ustaw temperaturę (−6 do 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Ustaw temperaturę (%1$d do %2$d °C)</string>
     <string name="vehicle_const_temp">Stała temp.</string>
     <string name="vehicle_defrost">Rozmrażanie</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->

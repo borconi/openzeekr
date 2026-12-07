@@ -333,7 +333,7 @@
     <string name="vehicle_fridge_holding">Διατήρηση στόχου</string>
     <string name="vehicle_fridge_running">Σε λειτουργία</string>
     <string name="vehicle_fridge_off">Ανενεργό</string>
-    <string name="vehicle_fridge_set_temp">Ορίστε τη θερμοκρασία (−6 έως 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Ορίστε τη θερμοκρασία (%1$d έως %2$d °C)</string>
     <string name="vehicle_const_temp">Σταθ. θερμ.</string>
     <string name="vehicle_defrost">Απόψυξη</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->

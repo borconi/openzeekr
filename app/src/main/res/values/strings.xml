@@ -249,6 +249,19 @@
     <!-- VehicleScreen -->
     <!-- Studio look: Vehicle home -->
     <string name="vehicle_join_dot" translatable="false">" · "</string>
+    <string name="vehicle_paint">Paint · %1$s</string>
+    <string name="vehicle_grille">Grille · %1$s</string>
+    <string name="vehicle_grille_body_colour">Body colour</string>
+    <string name="vehicle_grille_chrome">Chrome</string>
+    <string name="vehicle_paint_auto">Automatic</string>
+    <string name="vehicle_paint_selected">Selected</string>
+    <string name="vehicle_paint_custom">Custom</string>
+    <string name="vehicle_paint_custom_title">Custom paint</string>
+    <string name="vehicle_paint_hue">Hue</string>
+    <string name="vehicle_paint_saturation">Saturation</string>
+    <string name="vehicle_paint_brightness">Brightness</string>
+    <string name="vehicle_paint_hex">Hex colour</string>
+    <string name="vehicle_paint_hex_error">Enter six hex digits, like #566D63.</string>
     <string name="vehicle_percent_sign" translatable="false" formatted="false">%</string>
     <string name="aa_bullet" translatable="false">•</string>
     <string name="settings_dev_badge" translatable="false">DEV</string>
@@ -383,7 +396,14 @@
     <string name="vehicle_fridge_holding">Holding target</string>
     <string name="vehicle_fridge_running">Running</string>
     <string name="vehicle_fridge_off">Off</string>
-    <string name="vehicle_fridge_set_temp">Set the temperature (−6 to 50 °C)</string>
+    <string name="vehicle_fridge_current_temp">Current temperature</string>
+    <string name="vehicle_fridge_target_temp">Target temperature</string>
+    <string name="vehicle_fridge_timer">Fridge timer</string>
+    <string name="vehicle_fridge_timer_setting">Timer · %1$s</string>
+    <string name="vehicle_fridge_timer_minutes">%1$d min</string>
+    <string name="vehicle_fridge_cooling">Cooling</string>
+    <string name="vehicle_fridge_heating">Heating</string>
+    <string name="vehicle_fridge_set_temp">Set the temperature (%1$d to %2$d °C)</string>
     <string name="vehicle_const_temp">Const. temp</string>
     <string name="vehicle_defrost">Defrost</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->

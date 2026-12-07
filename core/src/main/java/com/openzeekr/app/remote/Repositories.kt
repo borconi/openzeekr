@@ -3,6 +3,8 @@ package com.openzeekr.app.remote
 import android.util.Base64
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.net.ApiClient
+import com.openzeekr.app.net.model.FridgeProtocol
+import com.openzeekr.app.net.model.GrilleFinish
 import com.openzeekr.app.net.model.LoginRequest
 import com.openzeekr.app.net.model.RemoteControlResponse
 import com.openzeekr.app.net.model.SentryLiveTokenReq
@@ -14,8 +16,10 @@ import com.openzeekr.app.net.model.VehicleGarage
 import com.openzeekr.app.net.model.VehicleInfo
 import com.openzeekr.app.net.model.VehicleStatus
 import com.openzeekr.app.net.model.VehicleStatusBean
+import com.openzeekr.app.net.model.reportedGrilleFinish
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.contentOrNull
 import java.security.KeyFactory
 import java.security.spec.X509EncodedKeySpec
 import javax.crypto.Cipher
@@ -69,12 +73,15 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
     /** Last status key-structure we logged; used to dump the schema only when it changes (not per poll). */
     private var lastStatusKeyTree: String? = null
 
-    /** Process-wide cache of the azure vehicle-config lookup per VIN (one fetch yields both the real
-     *  exterior paint AND the model series name). A cached entry with both fields blank = looked up, none. */
+    /** Vehicle config per VIN. Retry lookups that returned no paint data. */
     private val configCache = java.util.concurrent.ConcurrentHashMap<String, VehicleConfigInfo>()
 
-    /** The two identity fields we read from the azure config endpoint. Blank string = present-but-empty. */
-    private data class VehicleConfigInfo(val colorName: String, val seriesName: String, val rightHandDrive: Boolean? = null)
+    private data class VehicleConfigInfo(
+        val paintValues: List<String>,
+        val seriesName: String,
+        val rightHandDrive: Boolean?,
+        val grilleFinish: GrilleFinish?,
+    )
 
     /**
      * Left- or right-hand drive, read from the vehicle-config payload. We have not identified a dedicated
@@ -161,6 +168,29 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
     /** Per-VIN supported functions (drives button visibility). Fail-open on error. */
     suspend fun capabilities(): CallResult<com.openzeekr.app.net.model.VehicleCapabilities> = withContext(Dispatchers.IO) {
         guarded { com.openzeekr.app.net.model.VehicleCapabilityParse.parse(client.api.vehicleCapability().data) }
+    }
+
+    suspend fun fridgeStatus(): CallResult<FridgeStatus> = withContext(Dispatchers.IO) {
+        guarded {
+            val response = client.api.fridgeStatus()
+            FridgeStatus.fromVtm(response.data ?: error(response.msg ?: response.message ?: "Fridge status unavailable"))
+        }
+    }
+
+    suspend fun sendFridge(
+        protocol: FridgeProtocol,
+        on: Boolean,
+        temperature: Double,
+        thermostat: Boolean,
+        durationMinutes: Int?,
+        temperatureLimits: FridgeTemperatureLimits,
+    ): CallResult<RemoteControlResponse> {
+        if (on && !temperatureLimits.allows(temperature)) {
+            return CallResult.Err("Temperature is outside the refrigerator's supported range")
+        }
+        val target = if (on) temperature else temperatureLimits.normalize(temperature)
+        val (command, parameters) = protocol.command(on, target, thermostat, durationMinutes)
+        return send(command, parameters)
     }
 
     /** The car's connectivity data-plan usage (eSIM "traffic volume"). VIN via X-VIN header. */
@@ -255,14 +285,16 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
             // internal platform code like "CC1E"), so the hero mis-tints and CarCatalog.forModel can't map
             // the car. The AUTHORITATIVE source for both is the azure config endpoint: data.exDecoration.
             // featureName ("Mystic Lilac"/"Tech Grey") and data.seriesName ("Zeekr 7GT EU"/"Zeekr 001 ...").
-            // Prefer them whenever present (one call, cached per VIN); fall back to the vehicle-list values
-            // only when the lookup fails or a field is blank.
+            // Prefer config values and keep the vehicle-list paint names and codes as additional candidates.
             val colored = if (info != null && activeVin.isNotBlank()) {
                 val cfg = vehicleConfigInfo(activeVin)
+                val paints = (cfg?.paintValues.orEmpty() + listOfNotNull(info.colorName) + info.alternatePaintValues).distinct()
                 info.copy(
-                    colorName = cfg?.colorName?.ifBlank { null } ?: info.colorName,
+                    colorName = paints.firstOrNull(),
+                    alternatePaintValues = paints.drop(1),
                     model = cfg?.seriesName?.ifBlank { null } ?: info.model,
                     rightHandDrive = cfg?.rightHandDrive,
+                    grilleFinish = cfg?.grilleFinish ?: info.grilleFinish,
                 )
             } else info
             colored?.also { if (it.isOwner != store.current().isOwner) store.update { c -> c.copy(isOwner = it.isOwner) } }
@@ -283,17 +315,20 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
         val info = runCatching {
             val url = "${store.current().azureHost}/overseas-app/ucd/service/vehicle/config/$vin"
             val data = client.api.vehicleConfig(url).data as? kotlinx.serialization.json.JsonObject
+                ?: return@runCatching null
             fun str(v: kotlinx.serialization.json.JsonElement?) =
-                (v as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim().orEmpty()
-            val color = str(
-                (data?.get("exDecoration") as? kotlinx.serialization.json.JsonObject)?.get("featureName"),
+                (v as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val exterior = data["exDecoration"] as? kotlinx.serialization.json.JsonObject
+            val paints = listOf(str(exterior?.get("featureName")), str(exterior?.get("featureCode")))
+                .filter { it.isNotBlank() }
+            VehicleConfigInfo(
+                paints, seriesName = str(data["seriesName"]), rightHandDrive = steeringSide(data),
+                grilleFinish = reportedGrilleFinish(data),
             )
-            val series = str(data?.get("seriesName"))
-            VehicleConfigInfo(colorName = color, seriesName = series, rightHandDrive = steeringSide(data))
         }.getOrNull()
-        configCache[vin] = info ?: VehicleConfigInfo("", "")   // cache the miss too (don't re-fetch every poll)
+        if (info != null && info.paintValues.isNotEmpty()) configCache[vin] = info
         com.openzeekr.app.util.Logx.d("veh",
-            "config for …${vin.takeLast(4)}: paint=${info?.colorName?.ifBlank { null } ?: "(none)"} " +
+            "config for …${vin.takeLast(4)}: paint=${info?.paintValues?.firstOrNull() ?: "(none)"} " +
                 "series=${info?.seriesName?.ifBlank { null } ?: "(none)"}")
         return info
     }

@@ -333,7 +333,7 @@
     <string name="vehicle_fridge_holding">Hoiab eesmärki</string>
     <string name="vehicle_fridge_running">Töötab</string>
     <string name="vehicle_fridge_off">Väljas</string>
-    <string name="vehicle_fridge_set_temp">Määra temperatuur (−6 kuni 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Määra temperatuur (%1$d kuni %2$d °C)</string>
     <string name="vehicle_const_temp">Püsitemp.</string>
     <string name="vehicle_defrost">Sulatus</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->

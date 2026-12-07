@@ -333,7 +333,7 @@
     <string name="vehicle_fridge_holding">Uztur mērķi</string>
     <string name="vehicle_fridge_running">Darbojas</string>
     <string name="vehicle_fridge_off">Izslēgts</string>
-    <string name="vehicle_fridge_set_temp">Iestatiet temperatūru (−6 līdz 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Iestatiet temperatūru (%1$d līdz %2$d °C)</string>
     <string name="vehicle_const_temp">Konst. temp.</string>
     <string name="vehicle_defrost">Atkausēšana</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->

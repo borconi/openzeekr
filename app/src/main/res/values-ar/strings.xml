@@ -334,7 +334,7 @@
     <string name="vehicle_fridge_holding">الحفاظ على الهدف</string>
     <string name="vehicle_fridge_running">قيد التشغيل</string>
     <string name="vehicle_fridge_off">متوقفة</string>
-    <string name="vehicle_fridge_set_temp">ضبط درجة الحرارة (−6 إلى 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">ضبط درجة الحرارة (%1$d إلى %2$d °C)</string>
     <string name="vehicle_const_temp">حرارة ثابتة</string>
     <string name="vehicle_defrost">إزالة الصقيع</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->

@@ -333,7 +333,7 @@
     <string name="vehicle_fridge_holding">Поддържа целта</string>
     <string name="vehicle_fridge_running">Работи</string>
     <string name="vehicle_fridge_off">Изключен</string>
-    <string name="vehicle_fridge_set_temp">Задайте температурата (−6 до 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Задайте температурата (%1$d до %2$d °C)</string>
     <string name="vehicle_const_temp">Пост. темп.</string>
     <string name="vehicle_defrost">Размразяване</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->

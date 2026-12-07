@@ -187,9 +187,12 @@ object Hero3dAssets {
     /** Asset-pack folder name for a catalogue model key, e.g. "7GT" -> "7gt". */
     fun packKey(modelKey: String): String = modelKey.lowercase()
 
-    fun available(ctx: Context, modelKey: String): Boolean = runCatching {
-        ctx.assets.open("$HERO3D_ROOT/${packKey(modelKey)}/manifest.json").close(); true
-    }.getOrDefault(false)
+    fun available(ctx: Context, modelKey: String): Boolean = packDirectory(ctx, packKey(modelKey)) != null
+
+    private fun packDirectory(ctx: Context, key: String): String? =
+        listOf("$HERO3D_ROOT/$key", "bundled-cars/hero3d/$key").firstOrNull { dir ->
+            runCatching { ctx.assets.open("$dir/manifest.json").close() }.isSuccess
+        }
 
     private val toLin = FloatArray(256) { i ->
         val c = i / 255f
@@ -247,7 +250,7 @@ object Hero3dAssets {
         val key = packKey(modelKey)
         val id = "$key|${paint.value}"
         synchronized(this@Hero3dAssets) { if (cacheKey == id) return@withContext cached }
-        val dir = "$HERO3D_ROOT/$key"
+        val dir = packDirectory(ctx, key) ?: return@withContext null
         val pack = runCatching {
             val m = JSONObject(ctx.assets.open("$dir/manifest.json").bufferedReader().use { it.readText() })
             val albedo = m.optDouble("w_albedo", 0.8).toFloat()

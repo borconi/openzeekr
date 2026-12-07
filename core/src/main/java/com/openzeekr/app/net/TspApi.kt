@@ -100,6 +100,9 @@ interface TspApi {
     @GET("ms-vehicle-capability/api/v1.0/vehicle/function/model/info")
     suspend fun vehicleCapability(): BaseResponse<kotlinx.serialization.json.JsonElement>
 
+    @GET("ms-vehicle-status/api/v1.0/vehicle/status/vtm")
+    suspend fun fridgeStatus(): BaseResponse<JsonObject>
+
     // ---- connectivity data-plan usage (the car's eSIM "traffic volume"). VIN via X-VIN header. ----
     @GET("ms-mno-service/api/v1.0/app/vehicle/data/usage/info")
     suspend fun trafficReport(): BaseResponse<com.openzeekr.app.net.model.TrafficReport>

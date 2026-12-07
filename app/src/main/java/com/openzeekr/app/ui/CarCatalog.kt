@@ -1,6 +1,8 @@
 package com.openzeekr.app.ui
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import com.openzeekr.app.net.model.GrilleFinish
 
 /**
  * Per-model paint palettes + white render. Zeekr publishes no official hex, so these
@@ -20,7 +22,17 @@ data class PaintColor(
      * deriving a luminance matrix from [color].
      */
     val recolor: FloatArray? = null,
+    val aliases: Set<String> = emptySet(),
 )
+
+private val paintHexPattern = Regex("[0-9A-Fa-f]{6}")
+
+internal fun parsePaintHex(input: String): Color? {
+    val digits = input.trim().removePrefix("#")
+    return if (paintHexPattern.matches(digits)) Color(0xFF000000 or digits.toLong(16)) else null
+}
+
+internal fun Color.toPaintHex(): String = "#" + (toArgb() and 0xFFFFFF).toString(16).uppercase().padStart(6, '0')
 
 data class CarModel(
     val key: String,
@@ -37,6 +49,10 @@ data class CarModel(
     val bodyAsset: String? = null,
     val detailsAsset: String? = null,
 )
+
+/** 009s share the same body render with separate turntable packs for the two grille finishes. */
+internal fun CarModel.heroRenderKey(grille: GrilleFinish?): String =
+    if (key == "009" && grille == GrilleFinish.CHROME) "009-chrome" else key
 
 object CarCatalog {
     private fun c(rgb: Long) = Color(0xFF000000 or rgb)
@@ -83,6 +99,14 @@ object CarCatalog {
             PaintColor("Onyx Black", c(0x1C1D20), "Metallic", recolor = floatArrayOf(0.140f, 0.145f, 0.162f)),
             PaintColor("Forest Green", c(0x2B4437), "Metallic", recolor = floatArrayOf(0.210f, 0.317f, 0.258f)),
         ), bodyAsset = "cars/7gt_body.png", detailsAsset = "cars/7gt_details.png"),
+        // Approximate display values for the factory 009 finishes.
+        CarModel("009", "Zeekr 009", "bundled-cars/hero3d/009/body-w.webp", listOf(
+            PaintColor("Crystal White", c(0xEEEFF1), "Pearl"),
+            PaintColor("Phantom Black", c(0x20242A), "Metallic"),
+            PaintColor("Electric Blue", c(0x6F89A0), "Pearl"),
+            PaintColor("Mineral Green", c(0x566D63), "Pearl", aliases = setOf("I43", "Verde Mineral", "矿物绿", "礦物綠")),
+            PaintColor("Grey Purple", c(0x777784), "Pearl", aliases = setOf("C51")),
+        )),
         CarModel("9X", "Zeekr 9X", "cars/car_9x.webp", listOf(
             PaintColor("Onyx Black", c(0x1A1A1A), "Metallic"),
             PaintColor("Crystal White", c(0xEDEFF2), "Pearl"),
@@ -95,15 +119,22 @@ object CarCatalog {
     private val byKey = models.associateBy { it.key }
 
     /** Resolve from a vehicle-list modelName / seriesName / innerCode (e.g. "CX1E" = 7X). */
-    fun forModel(name: String?): CarModel {
-        val n = name?.uppercase()?.replace(" ", "") ?: return byKey.getValue("7GT")
+    fun forModel(name: String?, modelCode: String? = null, innerCode: String? = null): CarModel =
+        findModel(name, modelCode, innerCode) ?: byKey.getValue("7GT")
+
+    fun findModel(name: String?, modelCode: String?, innerCode: String?): CarModel? =
+        matchModel(innerCode) ?: matchModel(name) ?: matchModel(modelCode)
+
+    private fun matchModel(name: String?): CarModel? {
+        val n = name?.uppercase()?.replace(" ", "") ?: return null
         return when {
-            "7GT" in n || "007GT" in n -> byKey.getValue("7GT")
+            "EF1E" in n || "009" in n -> byKey.getValue("009")
+            "7GT" in n || "CC1E" in n -> byKey.getValue("7GT")
             "CX1E" in n || "7X" in n -> byKey.getValue("7X")
             "9X" in n -> byKey.getValue("9X")
             "001" in n -> byKey.getValue("001")
-            n == "X" || "ZEEKRX" in n -> byKey.getValue("X")
-            else -> byKey.getValue("7GT")
+            n == "X" || "ZEEKRX" in n || "BX1E" in n -> byKey.getValue("X")
+            else -> null
         }
     }
 
@@ -116,6 +147,7 @@ object CarCatalog {
     private fun norm(s: String): String =
         s.lowercase().replace(Regex("[\\s\\-_]+"), "")
             .replace(Regex("(metallic|pearl|matte|matt|twotone|two-tone|colou?r)"), "")
+            .replace("gray", "grey")
 
     /** Localised / marketing colour-word aliases -> the English token used in our palette names, so a
      *  car whose backend returns a localised paint name (e.g. FR "Noir", DE "Schwarz", "Onyx") still
@@ -134,14 +166,28 @@ object CarCatalog {
      * hit the palette. When nothing matches we DO NOT fall back to the model's first paint (that is what
      * mislabelled Onyx-Black 7GTs as "Mystic Lilac" - issue #8); instead we keep the car's real reported
      * name but paint it a neutral graphite, so the label stays truthful and the render is never confidently
-     * wrong. A null/blank name (colour genuinely unknown) also yields the neutral placeholder.
+     * wrong. The 009 keeps its reference white finish when the reported colour is unavailable.
      */
-    fun colorFor(model: CarModel, colorName: String?): PaintColor {
-        val raw = colorName?.trim()?.takeIf { it.isNotBlank() }
-            ?: return PaintColor("", NEUTRAL, "-")
+    fun colorFor(
+        model: CarModel,
+        colorName: String?,
+        alternateValues: List<String> = emptyList(),
+        overrideName: String? = null,
+    ): PaintColor {
+        // Keep the reference finish on the 009 when the account sends no usable paint label.
+        val fallbackColor = if (model.key == "009") model.colors.first().color else NEUTRAL
+        model.colors.firstOrNull { it.name == overrideName }?.let { return it }
+        overrideName?.takeIf { it.startsWith('#') }?.let(::parsePaintHex)?.let { return PaintColor(it.toPaintHex(), it, "-") }
+        val candidates = (listOfNotNull(colorName) + alternateValues).map(String::trim).filter(String::isNotEmpty)
+        return candidates.firstNotNullOfOrNull { matchColor(model, it) }
+            ?: PaintColor(candidates.firstOrNull().orEmpty(), fallbackColor, "-")
+    }
+
+    private fun matchColor(model: CarModel, raw: String): PaintColor? {
         val target = norm(raw)
         // 1) exact (normalised) match.
-        model.colors.firstOrNull { norm(it.name) == target }?.let { return it }
+        model.colors.firstOrNull { norm(it.name) == target || it.aliases.any { alias -> norm(alias) == target } }
+            ?.let { return it }
         // 2) token overlap: any word of the reported name appears in a palette name, or vice-versa.
         val targetTokens = raw.lowercase().split(Regex("[\\s\\-_]+")).filter { it.length >= 3 }
         model.colors.firstOrNull { pc ->
@@ -154,7 +200,6 @@ object CarCatalog {
         if (aliasHit != null) {
             model.colors.firstOrNull { it.name.lowercase().contains(aliasHit) }?.let { return it }
         }
-        // 4) no palette match - keep the real name, neutral tint (never a wrong vivid paint).
-        return PaintColor(raw, NEUTRAL, "-")
+        return null
     }
 }

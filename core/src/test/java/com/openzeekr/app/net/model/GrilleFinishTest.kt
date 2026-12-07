@@ -20,6 +20,32 @@ class GrilleFinishTest {
         assertEquals(GrilleFinish.CHROME, reportedGrilleFinish(data))
     }
 
+    @Test fun readsAnExplicitGrilleFromTheOfficialFactoryFeatureFormat() {
+        val data = Json.parseToJsonElement(
+            """
+            {"vehicleTypeDescription":"Zeekr 009",
+             "mainFeature":[
+               {"featureFamilyCode":"Ex_decoration","featureCode":"I43","featureName":"Mineral Green"},
+               {"featureFamilyName":"Front Grille Colour","featureName":"High Gloss Silver Chrome"}
+             ]}
+            """.trimIndent(),
+        )
+        assertEquals(GrilleFinish.CHROME, reportedGrilleFinish(data))
+    }
+
+    @Test fun doesNotInferGrilleFinishFromAnAssemblyOrPaintCode() {
+        val data = Json.parseToJsonElement(
+            """
+            {"appInnerCode":"EF1E-A2-MR",
+             "mainFeature":[
+               {"featureFamilyCode":"Ex_decoration","featureCode":"I43","featureName":"Mineral Green"},
+               {"featureFamilyCode":"assembly","featureCode":"example","featureName":"Chrome"}
+             ]}
+            """.trimIndent(),
+        )
+        assertNull(reportedGrilleFinish(data))
+    }
+
     @Test fun ignoresPaintModelCodesUnrelatedChromeAndOptionalEquipment() {
         val data = Json.parseToJsonElement(
             """

@@ -14,8 +14,12 @@ private val grilleFields = setOf(
     "frontgrille", "frontgrillecolour", "frontgrillecolor", "frontgrillefinish",
     "grillecolour", "grillecolor", "grillefinish", "前格栅", "前格栅颜色",
 )
-private val grilleLabelFields = setOf("featurename", "optionname", "name", "label")
-private val grilleValueFields = setOf("featurevalue", "optionvalue", "value", "valuename", "finish", "colour", "color")
+// The official vehicle-config response represents fitted options in mainFeature,
+// with a family label/code and a feature name or engineering description.
+private val grilleLabelFields = setOf("featurefamilyname", "featurefamilycode", "featurename", "optionname", "name", "label")
+private val grilleValueFields = setOf(
+    "featurename", "engineeringdesc", "featurevalue", "optionvalue", "value", "valuename", "finish", "colour", "color",
+)
 private val availableOptionFields = setOf("availableoptions", "availablegrilles", "grilleoptions", "configoptions")
 
 private fun grilleToken(value: String) = value.lowercase().filter(Char::isLetterOrDigit)

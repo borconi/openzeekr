@@ -83,6 +83,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import android.content.Context
 import android.graphics.BitmapFactory
@@ -94,7 +96,10 @@ import com.openzeekr.app.Deps
 import com.openzeekr.app.R
 import com.openzeekr.app.ble.DkBleManager
 import com.openzeekr.app.config.Units
+import com.openzeekr.app.net.model.ClimateCapabilities
+import com.openzeekr.app.net.model.ClimateSeat
 import com.openzeekr.app.net.model.ClimateStatusVo
+import com.openzeekr.app.net.model.climateSeatLevel
 import com.openzeekr.app.net.model.ElectricStatusVo
 import com.openzeekr.app.net.model.ServiceParameter
 import com.openzeekr.app.net.model.VehicleInfo
@@ -125,7 +130,8 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
 
     val status by deps.vehicleState.state.collectAsState()
     val cfg by deps.config.config.collectAsState()
-    val caps by deps.capabilities.state.collectAsState()
+    val capabilitySnapshot by deps.capabilities.state.collectAsState()
+    val caps = capabilitySnapshot.forVehicle(cfg.vin)
     var info by remember { mutableStateOf<VehicleInfo?>(null) }
     var traffic by remember { mutableStateOf<com.openzeekr.app.net.model.TrafficReport?>(null) }
     // Keyed on the ACTIVE vin so switching cars re-fetches identity (hero card model/colour),
@@ -202,7 +208,7 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     val trunkOpen = safety?.trunkOpenStatus?.let { it.isNotBlank() && it != "0" } ?: false
 
     var showCharge by remember { mutableStateOf(false) }
-    var showClimate by remember { mutableStateOf(false) }
+    var showClimate by remember(cfg.vin) { mutableStateOf(false) }
     var showWindows by remember { mutableStateOf(false) }
     var showFridge by remember { mutableStateOf(false) }
     // Fridge (ZAE) has no reliable on/off readback, so keep the last on/off ourselves. Persisted (not a
@@ -467,8 +473,8 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
         onCmd = { c, extra -> fire(ctx.getString(R.string.vehicle_action_charge)) { deps.control.send(c, extra) } },
         onLimitSet = { pct -> deps.config.update { it.copy(chargeLimitPct = pct) } },
         onDismiss = { showCharge = false })
-    if (showClimate) ClimateSheet(status?.additionalVehicleStatus?.climateStatus,
-        initialTemp = targetTemp, showSeatCool = caps.seatCool, showRearSeatCool = caps.rearSeatCool,
+    if (showClimate) ClimateSheet(climate,
+        initialTemp = targetTemp, capabilities = caps.climateControls, rightHandDrive = rhd,
         onTempChange = { t -> targetTemp = t; writeTargetTemp(ctx, t) },
         onCmd = { c, extra -> fireQuiet(ctx.getString(R.string.vehicle_climate)) { deps.control.send(c, extra) } }, onDismiss = { showClimate = false })
     // Window/trunk actions close the sheet first, THEN fire — the snackbar host lives behind the modal
@@ -900,13 +906,11 @@ private fun StateBtn(text: String, active: Boolean, modifier: Modifier = Modifie
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ClimateSheet(
+internal fun ClimateSheet(
     climate: ClimateStatusVo?,
     initialTemp: Double,
-    showSeatCool: Boolean,
-    // Rear vent is gated separately: the 7GT Privilege has front ventilation (Seat Pack) but heat-only
-    // rear seats, and the capability API advertises rear vent only when it's actually fitted.
-    showRearSeatCool: Boolean,
+    capabilities: ClimateCapabilities,
+    rightHandDrive: Boolean,
     onTempChange: (Double) -> Unit,
     onCmd: (Command, List<ServiceParameter>) -> Unit,
     onDismiss: () -> Unit,
@@ -914,9 +918,8 @@ private fun ClimateSheet(
     // skipPartiallyExpanded → the sheet opens FULL height, so the whole cabin + the temperature bar
     // are visible at once (no half-height stop that hides the controls behind a swipe).
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    // Target A/C temperature (°C): the car doesn't report the setpoint (only interiorTemp), so seed
-    // from the remembered value and persist changes via [onTempChange] (used by the home glyph too).
-    var temp by remember { mutableStateOf(initialTemp) }
+    var temp by remember { mutableStateOf(climate?.crSetTemp?.toDoubleOrNull()
+        ?.takeIf { it in 15.5..28.5 } ?: initialTemp) }
     // A/C ON + temperature as ONE explicit ZAF command (no reliance on AC_ON's base params + dedup).
     // WIRE value MUST be dot-decimal ("21.6"): the car rejects a locale comma ("21,6") — so format
     // AC.temp with Locale.US (fmt1 stays locale-aware, but only for on-screen display).
@@ -938,10 +941,37 @@ private fun ClimateSheet(
     val cabinTemp = climate?.interiorTemp?.takeIf { it.isNotBlank() }
     val outsideTemp = climate?.exteriorTemp?.takeIf { it.isNotBlank() }
     val acOn = climate?.acOn == true
-    // Steering-wheel heat + A/C vent have no reliable on/off readback (all-off capture reports "2"),
-    // so they stay session-local toggles.
-    var steerOn by remember { mutableStateOf(false) }
-    var ventOn by remember { mutableStateOf(false) }
+    val steering = rememberClimateToggle(climate?.steeringHeatOn)
+    val ventilation = rememberClimateToggle(climate?.cabinVentilationOn)
+
+    @Composable
+    fun seat(position: ClimateSeat, label: Int, code: String, heat: String?, vent: String?): StudioSeat {
+        val heatLevel = climateSeatLevel(heat)
+        val ventLevel = climateSeatLevel(vent)
+        var heatSeen by remember { mutableStateOf(false) }
+        var ventSeen by remember { mutableStateOf(false) }
+        LaunchedEffect(heatLevel, ventLevel) {
+            if (heatLevel != null && heatLevel > 0) heatSeen = true
+            if (ventLevel != null && ventLevel > 0) ventSeen = true
+        }
+        val showHeat = capabilities.canHeat(position, rightHandDrive, if (heatSeen) 1 else heatLevel)
+        val showVent = capabilities.canVent(position, rightHandDrive, if (ventSeen) 1 else ventLevel)
+        return StudioSeat(stringResource(label),
+            rememberSeatControl(code, heatLevel, ventLevel, showHeat, showVent, onCmd), showHeat, showVent)
+    }
+
+    val driver = seat(ClimateSeat.DRIVER, R.string.vehicle_pos_driver, "11", climate?.drvHeatSts, climate?.drvVentDetail)
+    val passenger = seat(ClimateSeat.PASSENGER, R.string.vehicle_pos_passenger, "19", climate?.passHeatingSts, climate?.passVentDetail)
+    val rearLeft = seat(ClimateSeat.REAR_LEFT, R.string.vehicle_pos_rear_l, "21", climate?.rlHeatingSts, climate?.rlVentDetail)
+    val rearRight = seat(ClimateSeat.REAR_RIGHT, R.string.vehicle_pos_rear_r, "29", climate?.rrHeatingSts, climate?.rrVentDetail)
+
+    fun setCabinVentilation() {
+        ventilation.toggle { on -> onCmd(if (on) Command.CABIN_ON else Command.CABIN_OFF, emptyList()) }
+    }
+
+    fun setSteeringHeat() {
+        steering.toggle { on -> onCmd(if (on) Command.STEER_WHEEL_ON else Command.STEER_WHEEL_OFF, emptyList()) }
+    }
     val context = LocalContext.current
     val dash = stringResource(R.string.vehicle_dash)
 
@@ -956,13 +986,10 @@ private fun ClimateSheet(
                     cabinTemp = deg(cabinTemp), outsideTemp = deg(outsideTemp), acOn = acOn,
                     setTemp = stringResource(R.string.vehicle_deg, fmt1(temp)),
                     rapidCool = acOn && temp <= 16.01, rapidHeat = acOn && temp >= 27.99,
-                    ventOn = ventOn, defrostOn = defrostOn, wheelHeatOn = steerOn,
-                    seats = listOf(
-                        StudioSeat(stringResource(R.string.vehicle_pos_driver), rememberSeatControl("11", climate?.drvHeatSts, climate?.drvVentDetail, onCmd), showSeatCool),
-                        StudioSeat(stringResource(R.string.vehicle_pos_passenger), rememberSeatControl("19", climate?.passHeatingSts, climate?.passVentDetail, onCmd), showSeatCool),
-                        StudioSeat(stringResource(R.string.vehicle_pos_rear_l), rememberSeatControl("21", climate?.rlHeatingSts, climate?.rlVentDetail, onCmd), showRearSeatCool),
-                        StudioSeat(stringResource(R.string.vehicle_pos_rear_r), rememberSeatControl("29", climate?.rrHeatingSts, climate?.rrVentDetail, onCmd), showRearSeatCool),
-                    ),
+                    ventOn = ventilation.displayed, ventStatus = ventilation.status,
+                    defrostOn = defrostOn, wheelHeatOn = steering.displayed, wheelHeatStatus = steering.status,
+                    showWheelHeat = capabilities.steeringHeat,
+                    seats = listOf(driver, passenger, rearLeft, rearRight),
                 ),
                 StudioClimateActions(
                     onPower = {
@@ -973,9 +1000,9 @@ private fun ClimateSheet(
                     onTempUp = { if (temp < 28.5) { temp += 0.5; tempDirty = true } },
                     onRapidCool = { temp = 16.0; tempDirty = true },
                     onRapidHeat = { temp = 28.0; tempDirty = true },
-                    onVent = { ventOn = !ventOn; onCmd(if (ventOn) Command.CABIN_ON else Command.CABIN_OFF, emptyList()) },
+                    onVent = ::setCabinVentilation,
                     onDefrost = { defrostOn = !defrostOn; onCmd(if (defrostOn) Command.DEFROST_ON else Command.DEFROST_OFF, emptyList()) },
-                    onWheelHeat = { steerOn = !steerOn; onCmd(if (steerOn) Command.STEER_WHEEL_ON else Command.STEER_WHEEL_OFF, emptyList()) },
+                    onWheelHeat = ::setSteeringHeat,
                 ),
             )
         } else
@@ -988,9 +1015,10 @@ private fun ClimateSheet(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.SpaceBetween) {
-                    WheelHeatButton(steerOn) {
-                        steerOn = !steerOn
-                        onCmd(if (steerOn) Command.STEER_WHEEL_ON else Command.STEER_WHEEL_OFF, emptyList())
+                    if (capabilities.steeringHeat) {
+                        WheelHeatButton(steering.displayed, steering.status, ::setSteeringHeat)
+                    } else {
+                        Spacer(Modifier.size(54.dp))
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(stringResource(R.string.vehicle_cabin), color = Brand.faint, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
@@ -1001,16 +1029,16 @@ private fun ClimateSheet(
                 }
                 // front row — copper-trimmed console between the seats
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SeatCabinTile(stringResource(R.string.vehicle_pos_driver), "11", climate?.drvHeatSts, climate?.drvVentDetail, showSeatCool, Modifier.weight(1f), onCmd)
+                    SeatCabinTile(driver, Modifier.weight(1f))
                     Box(Modifier.width(20.dp).height(104.dp).clip(RoundedCornerShape(8.dp))
                         .background(Brush.verticalGradient(listOf(ZCopper.copy(alpha = .5f), ZConsole))))
-                    SeatCabinTile(stringResource(R.string.vehicle_pos_passenger), "19", climate?.passHeatingSts, climate?.passVentDetail, showSeatCool, Modifier.weight(1f), onCmd)
+                    SeatCabinTile(passenger, Modifier.weight(1f))
                 }
                 // rear row
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SeatCabinTile(stringResource(R.string.vehicle_pos_rear_l), "21", climate?.rlHeatingSts, climate?.rlVentDetail, showRearSeatCool, Modifier.weight(1f), onCmd)
+                    SeatCabinTile(rearLeft, Modifier.weight(1f))
                     Spacer(Modifier.width(20.dp))
-                    SeatCabinTile(stringResource(R.string.vehicle_pos_rear_r), "29", climate?.rrHeatingSts, climate?.rrVentDetail, showRearSeatCool, Modifier.weight(1f), onCmd)
+                    SeatCabinTile(rearRight, Modifier.weight(1f))
                 }
             }
 
@@ -1038,10 +1066,8 @@ private fun ClimateSheet(
                         StepBtn(stringResource(R.string.vehicle_step_plus)) { if (temp < 28.5) { temp += 0.5; tempDirty = true } }
                     }
                 }
-                CabinActionButton(Icons.Filled.Air, stringResource(R.string.vehicle_ventilate), ventOn, Brand.accent) {
-                    ventOn = !ventOn
-                    onCmd(if (ventOn) Command.CABIN_ON else Command.CABIN_OFF, emptyList())
-                }
+                CabinActionButton(Icons.Filled.Air, stringResource(R.string.vehicle_ventilate), ventilation.displayed,
+                    Brand.accent, ventilation.status, ::setCabinVentilation)
                 Spacer(Modifier.width(12.dp))
                 CabinActionButton(Icons.Filled.PowerSettingsNew, stringResource(R.string.vehicle_climate), acOn, Brand.good) {
                     if (acOn) onCmd(Command.CLIMATE_ZAF, listOf(ServiceParameter("AC", "false")))
@@ -1155,72 +1181,117 @@ private val ZConsole = Color(0xFF2C322E)
  * ONE ZAF command. pos: 11=driver, 19=passenger, 21=rear-left, 29=rear-right. Levels seed from
  * climateStatus `*HeatSts` / `*VentDetail`.
  */
-/** One seat's heat and vent levels (0-3) and the "step to the next level" action for each. */
-internal class SeatControl(val heat: Int, val cool: Int, val cycleHeat: () -> Unit, val cycleCool: () -> Unit)
+private class ClimateToggle(val displayed: Boolean, val status: String, val toggle: ((Boolean) -> Unit) -> Unit)
+
+@Composable
+private fun rememberClimateToggle(reported: Boolean?): ClimateToggle {
+    var requested by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(reported, requested) {
+        if (requested == null || reported == null) return@LaunchedEffect
+        if (requested != reported) delay(SEAT_OWN_WINDOW_MS)
+        requested = null
+    }
+    val status = stringResource(when {
+        requested == true && reported != true -> R.string.vehicle_climate_on_requested
+        requested == false && reported != false -> R.string.vehicle_climate_off_requested
+        reported == true -> R.string.vehicle_state_on
+        reported == false -> R.string.vehicle_fridge_off
+        else -> R.string.vehicle_climate_unknown
+    })
+    return ClimateToggle(requested ?: reported ?: false, status) { send ->
+        val next = !(requested ?: reported ?: false)
+        requested = next
+        send(next)
+    }
+}
+
+@Composable
+internal fun climateLevelLabel(level: Int?): String = when (level) {
+    null -> stringResource(R.string.vehicle_climate_unknown)
+    0 -> stringResource(R.string.vehicle_fridge_off)
+    else -> stringResource(R.string.vehicle_seat_level, level)
+}
+
+/** One seat's reported heat and vent levels (0-3) and a step action for each. */
+internal class SeatControl(val heat: Int?, val cool: Int?, val cycleHeat: () -> Unit, val cycleCool: () -> Unit)
 
 /** The level state and debounced commands of one seat; see [SeatCabinTile] for the rules. Shared by both looks. */
 @Composable
-internal fun rememberSeatControl(
-    pos: String, seedHeat: String?, seedCool: String?, onCmd: (Command, List<ServiceParameter>) -> Unit,
+private fun rememberSeatControl(
+    pos: String, seedHeat: Int?, seedCool: Int?, showHeat: Boolean, showCool: Boolean,
+    onCmd: (Command, List<ServiceParameter>) -> Unit,
 ): SeatControl {
     // Optimistic level state. NOT keyed on the seed: a status poll must not silently reset it while
     // the user is cycling the control. We re-seed from the car's readback only outside a short
     // "user owns it" window after the last tap (below) - otherwise a lagging readback snaps the bars
     // back to an intermediate level (car still applying our queued commands), which is the "pressed to
     // off, sits on medium" bug.
-    var heat by remember { mutableStateOf(seedHeat?.toIntOrNull() ?: 0) }
-    var cool by remember { mutableStateOf(seedCool?.toIntOrNull() ?: 0) }
+    var heat by remember { mutableStateOf(seedHeat) }
+    var cool by remember { mutableStateOf(seedCool) }
     var lastTouchMs by remember { mutableStateOf(0L) }
     // Debounced target level: a burst of taps collapses to ONE command (the final level), sent after
     // the taps settle - so cycling low/med/high/off sends just "off", not four queued commands.
     var heatPending by remember { mutableStateOf<Int?>(null) }
     var coolPending by remember { mutableStateOf<Int?>(null) }
 
-    LaunchedEffect(seedHeat) {
-        if (System.currentTimeMillis() - lastTouchMs > SEAT_OWN_WINDOW_MS) heat = seedHeat?.toIntOrNull() ?: 0
-    }
-    LaunchedEffect(seedCool) {
-        if (System.currentTimeMillis() - lastTouchMs > SEAT_OWN_WINDOW_MS) cool = seedCool?.toIntOrNull() ?: 0
+    LaunchedEffect(seedHeat, seedCool, lastTouchMs) {
+        if (lastTouchMs != 0L) {
+            delay((SEAT_OWN_WINDOW_MS - (android.os.SystemClock.elapsedRealtime() - lastTouchMs)).coerceAtLeast(0))
+        }
+        heat = seedHeat
+        cool = seedCool
     }
 
     fun sendHeat(n: Int) = onCmd(
         Command.CLIMATE_ZAF,
         if (n == 0) listOf(ServiceParameter("SH.$pos", "false"))
-        else listOf(
-            ServiceParameter("SH.$pos", "true"), ServiceParameter("SH.$pos.level", n.toString()),
-            ServiceParameter("SH.$pos.duration", "15"), ServiceParameter("SV.$pos", "false"),
-        ),
+        else buildList {
+            add(ServiceParameter("SH.$pos", "true"))
+            add(ServiceParameter("SH.$pos.level", n.toString()))
+            add(ServiceParameter("SH.$pos.duration", "15"))
+            if (showCool) add(ServiceParameter("SV.$pos", "false"))
+        },
     )
     fun sendCool(n: Int) = onCmd(
         Command.CLIMATE_ZAF,
         if (n == 0) listOf(ServiceParameter("SV.$pos", "false"))
-        else listOf(
-            ServiceParameter("SV.$pos", "true"), ServiceParameter("SV.$pos.level", n.toString()),
-            ServiceParameter("SV.$pos.duration", "15"), ServiceParameter("SH.$pos", "false"),
-        ),
+        else buildList {
+            add(ServiceParameter("SV.$pos", "true"))
+            add(ServiceParameter("SV.$pos.level", n.toString()))
+            add(ServiceParameter("SV.$pos.duration", "15"))
+            if (showHeat) add(ServiceParameter("SH.$pos", "false"))
+        },
     )
 
     // Each key change (a tap) cancels the previous delay, so only the settled final level is sent.
-    LaunchedEffect(heatPending) {
+    LaunchedEffect(heatPending, showHeat, showCool) {
         val n = heatPending ?: return@LaunchedEffect
-        delay(SEAT_DEBOUNCE_MS); sendHeat(n); heatPending = null
+        if (showHeat) {
+            delay(SEAT_DEBOUNCE_MS)
+            sendHeat(n)
+        }
+        heatPending = null
     }
-    LaunchedEffect(coolPending) {
+    LaunchedEffect(coolPending, showHeat, showCool) {
         val n = coolPending ?: return@LaunchedEffect
-        delay(SEAT_DEBOUNCE_MS); sendCool(n); coolPending = null
+        if (showCool) {
+            delay(SEAT_DEBOUNCE_MS)
+            sendCool(n)
+        }
+        coolPending = null
     }
 
     return SeatControl(
         heat, cool,
         cycleHeat = {
-            val n = (heat + 1) % 4; heat = n; if (n > 0) cool = 0
-            lastTouchMs = System.currentTimeMillis()
+            val n = ((heat ?: 0) + 1) % 4; heat = n; if (n > 0 && showCool) cool = 0
+            lastTouchMs = android.os.SystemClock.elapsedRealtime()
             coolPending = null   // heat wins; sendHeat>0 also turns cooling off at the car
             heatPending = n
         },
         cycleCool = {
-            val n = (cool + 1) % 4; cool = n; if (n > 0) heat = 0
-            lastTouchMs = System.currentTimeMillis()
+            val n = ((cool ?: 0) + 1) % 4; cool = n; if (n > 0 && showHeat) heat = 0
+            lastTouchMs = android.os.SystemClock.elapsedRealtime()
             heatPending = null
             coolPending = n
         },
@@ -1228,13 +1299,11 @@ internal fun rememberSeatControl(
 }
 
 @Composable
-private fun SeatCabinTile(
-    label: String, pos: String, seedHeat: String?, seedCool: String?, showCool: Boolean,
-    modifier: Modifier = Modifier, onCmd: (Command, List<ServiceParameter>) -> Unit,
-) {
-    val seat = rememberSeatControl(pos, seedHeat, seedCool, onCmd)
-    val heat = seat.heat
-    val cool = seat.cool
+private fun SeatCabinTile(seat: StudioSeat, modifier: Modifier = Modifier) {
+    if (!seat.showHeat && !seat.showCool) {
+        Spacer(modifier)
+        return
+    }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.fillMaxWidth().height(124.dp), contentAlignment = Alignment.BottomCenter) {
             // Top-down bucket seat: headrest, two raised side bolsters, an inset cushion with quilt
@@ -1272,33 +1341,36 @@ private fun SeatCabinTile(
                     .background(Color(0x4D06090B)).padding(horizontal = 7.dp, vertical = 5.dp),
                 horizontalArrangement = Arrangement.spacedBy(9.dp),
             ) {
-                SeatMiniBtn(Icons.Filled.Whatshot, heat, Brand.energy) { seat.cycleHeat() }
-                // Cooled/ventilated seats only where the car advertises them (VehicleCapabilities.seatCool).
-                if (showCool) SeatMiniBtn(Icons.Filled.Air, cool, Brand.accent) { seat.cycleCool() }
+                if (seat.showHeat) SeatMiniBtn(Icons.Filled.Whatshot, stringResource(R.string.vehicle_seat_heat),
+                    seat.control.heat, Brand.energy, seat.control.cycleHeat)
+                if (seat.showCool) SeatMiniBtn(Icons.Filled.Air, stringResource(R.string.vehicle_label_vent),
+                    seat.control.cool, Brand.accent, seat.control.cycleCool)
             }
         }
-        Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Brand.muted)
+        Text(seat.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Brand.muted)
     }
 }
 
 /** Flat seat control chip: rounded-square icon (filled with [tint] when on) over a compact 3-bar
  *  level meter. Deliberately small and technical rather than a big bubble. */
 @Composable
-private fun SeatMiniBtn(icon: ImageVector, level: Int, tint: Color, onClick: () -> Unit) {
-    val active = level > 0
+private fun SeatMiniBtn(icon: ImageVector, label: String, level: Int?, tint: Color, onClick: () -> Unit) {
+    val active = (level ?: 0) > 0
+    val status = climateLevelLabel(level)
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Box(
             Modifier.size(30.dp).clip(RoundedCornerShape(9.dp))
                 .background(if (active) tint else Color.White.copy(alpha = .10f))
-                .clickable(onClick = onClick),
+                .clickable(onClick = onClick)
+                .semantics { stateDescription = status },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, null, tint = if (active) Color(0xFF10141A) else Color.White.copy(alpha = .82f), modifier = Modifier.size(16.dp))
+            Icon(icon, label, tint = if (active) Color(0xFF10141A) else Color.White.copy(alpha = .82f), modifier = Modifier.size(16.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(2.5.dp)) {
             repeat(3) { i ->
                 Box(Modifier.size(width = 5.dp, height = 3.dp).clip(RoundedCornerShape(1.5.dp))
-                    .background(if (i < level) tint else Color.White.copy(alpha = .18f)))
+                    .background(if (i < (level ?: 0)) tint else Color.White.copy(alpha = .18f)))
             }
         }
     }
@@ -1306,12 +1378,13 @@ private fun SeatMiniBtn(icon: ImageVector, level: Int, tint: Color, onClick: () 
 
 /** Steering-wheel glyph that doubles as the wheel-heat toggle (amber when on). */
 @Composable
-private fun WheelHeatButton(active: Boolean, onToggle: () -> Unit) {
+private fun WheelHeatButton(active: Boolean, status: String, onToggle: () -> Unit) {
     val tint = if (active) Brand.energy else Color(0xFFB8C0C6)
     Box(
         Modifier.size(54.dp).clip(RoundedCornerShape(16.dp))
             .background(if (active) Brand.energy.copy(alpha = .16f) else Color.White.copy(alpha = .05f))
-            .clickable(onClick = onToggle),
+            .clickable(onClick = onToggle)
+            .semantics { stateDescription = status },
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.size(34.dp)) {
@@ -1344,10 +1417,14 @@ private fun DefrostPill(active: Boolean, onToggle: (Boolean) -> Unit) {
 
 /** A labelled round action (Ventilate / Climate power) for the bottom bar. */
 @Composable
-private fun CabinActionButton(icon: ImageVector, label: String, active: Boolean, tint: Color, onClick: () -> Unit) {
+private fun CabinActionButton(
+    icon: ImageVector, label: String, active: Boolean, tint: Color, status: String? = null, onClick: () -> Unit,
+) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp),
+        modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick)
+            .semantics { if (status != null) stateDescription = status }
+            .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
         Box(
             Modifier.size(46.dp).clip(CircleShape).background(if (active) tint.copy(alpha = .18f) else Brand.surface2),

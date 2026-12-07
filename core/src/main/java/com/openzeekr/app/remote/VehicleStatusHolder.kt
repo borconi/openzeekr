@@ -62,7 +62,6 @@ class VehicleStatusHolder(
     private val statusMutex = Mutex()
     private val chargeMutex = Mutex()
     private val commandMutex = Mutex()
-    private var lastLimitCheck: Pair<String, Long>? = null
     private var job: Job? = null
     private var burstJob: Job? = null
     private var prevLock: String? = null
@@ -74,14 +73,29 @@ class VehicleStatusHolder(
         job = scope.launch {
             selectedVin.collectLatest { vin ->
                 if (vin.isBlank()) return@collectLatest
-                while (isActive) {
-                    coroutineScope {
-                        launch { refresh(vin) }
-                        launch { refreshChargeLimit(vin, force = false) }
+                coroutineScope {
+                    launch {
+                        while (isActive) {
+                            refresh(vin)
+                            delay(nextPollMs(vin))
+                        }
                     }
-                    delay(nextPollMs(vin))
+                    launch { pollChargeLimit(vin) }
                 }
             }
+        }
+    }
+
+    private suspend fun pollChargeLimit(vin: String) {
+        // An external limit change can take a few seconds to reach the readback service.
+        refreshChargeLimit(vin)
+        for (gap in LIMIT_STARTUP_DELAYS) {
+            delay(gap)
+            refreshChargeLimit(vin)
+        }
+        while (isSelected(vin)) {
+            delay(POLL_MS)
+            refreshChargeLimit(vin)
         }
     }
 
@@ -112,12 +126,10 @@ class VehicleStatusHolder(
         }
     }
 
-    suspend fun refreshChargeLimit(vin: String = store.current().vin, force: Boolean = true) {
+    suspend fun refreshChargeLimit(vin: String) {
         if (!chargeMutex.tryLock()) return
         try {
             if (!isSelected(vin) || _chargeLimit.value?.pendingPercent != null) return
-            val last = lastLimitCheck
-            if (!force && last?.first == vin && System.nanoTime() - last.second < POLL_MS * 1_000_000) return
             readChargeLimit(vin)
         } finally {
             chargeMutex.unlock()
@@ -125,7 +137,6 @@ class VehicleStatusHolder(
     }
 
     private suspend fun readChargeLimit(vin: String): Int? {
-        lastLimitCheck = vin to System.nanoTime()
         val result = control.chargeLimit(vin)
         if (!isSelected(vin) || result !is CallResult.Ok) return null
         val previous = _chargeLimit.value?.takeIf { it.vin == vin } ?: ChargeLimitReading(vin)
@@ -200,6 +211,8 @@ class VehicleStatusHolder(
     private companion object {
         const val POLL_MS = 20_000L
         const val POLL_DRIVING_MS = 5_000L
+        // Retry gaps give reads at about 2, 5, and 10 seconds.
+        val LIMIT_STARTUP_DELAYS = longArrayOf(2_000L, 3_000L, 5_000L)
         // Cumulative reads at 1.5, 4, and 8 seconds.
         val POST_CMD_DELAYS = longArrayOf(1_500L, 2_500L, 4_000L)
     }

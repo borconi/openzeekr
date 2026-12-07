@@ -212,6 +212,7 @@ internal fun StudioWindowsSheet(
 @Composable
 internal fun ColumnScope.StudioFridgeBody(
     temp: Double, on: Boolean, constTemp: Boolean,
+    showThermostat: Boolean,
     onMinus: () -> Unit, onPlus: () -> Unit, onConstTemp: (Boolean) -> Unit, onPower: () -> Unit,
 ) {
     // Set-point and the power button.
@@ -236,8 +237,10 @@ internal fun ColumnScope.StudioFridgeBody(
                 minusEnabled = temp > -6.0, plusEnabled = temp < 50.0, onMinus = onMinus, onPlus = onPlus,
             )
         }
-        StudioDivider()
-        StudioSwitchRow(stringResource(R.string.vehicle_const_temp), constTemp, icon = Icons.Filled.AcUnit, onCheckedChange = onConstTemp)
+        if (showThermostat) {
+            StudioDivider()
+            StudioSwitchRow(stringResource(R.string.vehicle_const_temp), constTemp, icon = Icons.Filled.AcUnit, onCheckedChange = onConstTemp)
+        }
     }
 }
 

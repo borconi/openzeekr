@@ -84,6 +84,8 @@ enum class Command(
     FRIDGE_ON("Fridge On", Category.COMFORT, "ZAE", "start",
         listOf(ServiceParameter("operation", "1"), ServiceParameter("zae.model", "1"), ServiceParameter("zae.temp", "5.0"))),
     FRIDGE_OFF("Fridge Off", Category.COMFORT, "ZAE", "stop", listOf(ServiceParameter("operation", "0"))),
+    FRIDGE_ADVANCED_ON("Fridge On", Category.COMFORT, "ZAJ", "start"),
+    FRIDGE_ADVANCED_OFF("Fridge Off", Category.COMFORT, "ZAJ", "stop"),
 
     // ---- engine / RES ---- (engStrtType=1 as a param; duration via operationScheduling=60s)
     ENGINE_START("Remote Start", Category.CLIMATE, "RES", "start", engStrtType = "1", durationSec = 60),

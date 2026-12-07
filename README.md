@@ -217,13 +217,19 @@ The app is split into two modules: **`:core`** (all BLE/DK/crypto/cloud logic + 
 secrets) and **`:app`** (the Compose UI). The map uses **MapLibre + OpenFreeMap** — free,
 no API key, no Google Play Services.
 
-### Car renders (not shipped)
+### Car renders
 
 The home screen tints a paint "identity card" and lays the car's white render on top.
 Those renders are Zeekr press images, so they're **gitignored** (like the secrets) and
 never published. Drop your own transparent white PNG/WebP per model into
 `app/src/main/assets/cars/` as `car_{001,x,7x,7gt,9x}.webp`. If absent, the hero simply
 shows the coloured card with no car — the app still builds and runs.
+
+The Zeekr 009 includes a paintable single-view fallback under
+[`assets/open-art/hero3d/009`](app/src/main/assets/open-art/hero3d/009/LICENSE.txt),
+based on Ethan Llamas's CC BY-SA 4.0 photograph. To use a locally supplied 009
+turntable, place its render pack in `app/src/main/assets/cars/hero3d/009/` with
+a `manifest.json`; it takes precedence over the bundled artwork.
 
 ## Signing (`X-SIGNATURE`)
 

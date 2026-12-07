@@ -1,0 +1,16 @@
+{
+  "canvas": [1120, 560],
+  "car_x": [110, 1010],
+  "car_y": [30, 530],
+  "steps": 1,
+  "w_albedo": 0.86,
+  "body": {
+    "x": 110,
+    "y": 30,
+    "w": "body-w.webp",
+    "k": "body-k.webp"
+  },
+  "parts": {},
+  "part_order": [],
+  "wheels": []
+}

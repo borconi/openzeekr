@@ -171,10 +171,10 @@ internal class StudioHomeActions(
 )
 
 @Composable
-internal fun StudioHome(s: StudioHomeState, a: StudioHomeActions) {
+internal fun StudioHome(s: StudioHomeState, a: StudioHomeActions, paintPicker: (@Composable () -> Unit)?) {
     val dot = stringResource(R.string.vehicle_join_dot)
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        StudioHeroCard(s, a.onChargeLimit)
+        StudioHeroCard(s, a.onChargeLimit, paintPicker)
         SlideToLock(s.locked, s.lockBusy, a.onLockToggle)
 
         // Large tiles: one per control that opens a page or acts on the car. Built as a list and laid out two
@@ -282,7 +282,7 @@ internal fun StudioHome(s: StudioHomeState, a: StudioHomeActions) {
 // ---------------------------------------------------------------------------------------------- hero
 
 @Composable
-private fun StudioHeroCard(s: StudioHomeState, onChargeLimit: (Int) -> Unit) {
+private fun StudioHeroCard(s: StudioHomeState, onChargeLimit: (Int) -> Unit, paintPicker: (@Composable () -> Unit)?) {
     val shape = RoundedCornerShape(28.dp)
     val dot = stringResource(R.string.vehicle_join_dot)
     val dash = stringResource(R.string.vehicle_dash)
@@ -341,13 +341,14 @@ private fun StudioHeroCard(s: StudioHomeState, onChargeLimit: (Int) -> Unit) {
             if (s.driving) HeroSpeedBadge(s.speed, s.speedUnit, Modifier.align(Alignment.TopEnd).padding(end = 16.dp))
         }
 
+        paintPicker?.invoke()
+
         // While charging: how fast, at what current, and how long is left.
         if (s.charging) ChargingStrip(s.powerKw, s.phases, s.chargeAmps, s.chargeVolts, s.timeToFullMin, s.chargeLimitPct,
             Modifier.padding(horizontal = 14.dp).padding(bottom = 12.dp))
 
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            // The rendered car already wears its paint; only the stand-in picture needs the colour named.
-            if (!s.hero3d && !s.loading && s.paint.name.isNotBlank()) {
+            if (paintPicker == null && !s.hero3d && !s.loading && s.paint.name.isNotBlank()) {
                 Box(Modifier.size(12.dp).clip(CircleShape).background(s.paint.color))
                 Text(s.paint.name, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 7.dp))

@@ -96,6 +96,7 @@ import com.openzeekr.app.ble.DkBleManager
 import com.openzeekr.app.config.Units
 import com.openzeekr.app.net.model.ClimateStatusVo
 import com.openzeekr.app.net.model.ElectricStatusVo
+import com.openzeekr.app.net.model.FridgeProtocol
 import com.openzeekr.app.net.model.ServiceParameter
 import com.openzeekr.app.net.model.VehicleInfo
 import com.openzeekr.app.net.model.VehicleStatusBean
@@ -126,12 +127,11 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     val status by deps.vehicleState.state.collectAsState()
     val cfg by deps.config.config.collectAsState()
     val caps by deps.capabilities.state.collectAsState()
-    var info by remember { mutableStateOf<VehicleInfo?>(null) }
+    var info by remember(cfg.vin) { mutableStateOf<VehicleInfo?>(null) }
     var traffic by remember { mutableStateOf<com.openzeekr.app.net.model.TrafficReport?>(null) }
     // Keyed on the ACTIVE vin so switching cars re-fetches identity (hero card model/colour),
     // status, capabilities and traffic for the newly-selected car — not just once at first load.
     LaunchedEffect(cfg.vin) {
-        info = null   // clear the previous car's identity so the hero card doesn't show it stale
         deps.capabilities.reload()
         deps.vehicleState.refresh()
         when (val r = deps.control.vehicleInfo()) {
@@ -150,8 +150,12 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
             is CallResult.Err -> {}
         }
     }
-    val model = remember(info) { CarCatalog.forModel(info?.model) }
-    val paint = remember(info, model) { CarCatalog.colorFor(model, info?.colorName) }
+    val identifiedModel = remember(info) { CarCatalog.findModel(info?.model, info?.appModelCode, info?.appInnerCode) }
+    val model = identifiedModel ?: CarCatalog.forModel(null)
+    val savedPaint = cfg.vehiclePaintOverrides[cfg.vin]
+    val paint = remember(info, model, savedPaint) {
+        CarCatalog.colorFor(model, info?.colorName, info?.alternatePaintValues.orEmpty(), savedPaint)
+    }
 
     val elec = status?.additionalVehicleStatus?.electricVehicleStatus
     val safety = status?.additionalVehicleStatus?.drivingSafetyStatus
@@ -204,15 +208,51 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     var showCharge by remember { mutableStateOf(false) }
     var showClimate by remember { mutableStateOf(false) }
     var showWindows by remember { mutableStateOf(false) }
-    var showFridge by remember { mutableStateOf(false) }
-    // Fridge (ZAE) has no reliable on/off readback, so keep the last on/off ourselves. Persisted (not a
-    // bare remember) so it survives leaving the Vehicle tab / backgrounding - see readFridgeOn.
-    var fridgeOn by remember { mutableStateOf(readFridgeOn(ctx)) }
-    var fridgeTemp by remember { mutableStateOf(readFridgeTemp(ctx)) }
-    // Animated hero (Hero3d.kt): used whenever the model's asset pack is bundled (7GT, 7X); other models and
-    // builds without the packs keep the classic hero card.
+    val fridgeProtocol = caps.fridgeProtocolFor(info)
+    var showFridge by remember(cfg.vin) { mutableStateOf(false) }
+    var fridgeOn by remember(cfg.vin, fridgeProtocol) {
+        mutableStateOf(fridgeProtocol == FridgeProtocol.ZAE && readFridgeOn(ctx))
+    }
+    var fridgeTemp by remember(cfg.vin, fridgeProtocol) {
+        mutableStateOf(if (fridgeProtocol == FridgeProtocol.ZAE) readFridgeTemp(ctx) else 5.0)
+    }
+    var fridgeThermostat by remember(cfg.vin, fridgeProtocol) {
+        mutableStateOf(fridgeProtocol == FridgeProtocol.ZAE)
+    }
+    var fridgeDuration by remember(cfg.vin, fridgeProtocol) { mutableStateOf<Int?>(null) }
+    var fridgeLoading by remember(cfg.vin, fridgeProtocol) { mutableStateOf(fridgeProtocol == FridgeProtocol.ZAJ) }
+    var fridgeSending by remember(cfg.vin) { mutableStateOf(false) }
+    var fridgeError by remember(cfg.vin, showFridge) { mutableStateOf<String?>(null) }
+    LaunchedEffect(cfg.vin, fridgeProtocol) {
+        if (fridgeProtocol == FridgeProtocol.ZAJ) {
+            when (val result = deps.control.fridgeStatus()) {
+                is CallResult.Ok -> {
+                    result.value.on?.let { fridgeOn = it }
+                    result.value.targetTemperature?.let { fridgeTemp = it }
+                    result.value.thermostat?.let { fridgeThermostat = it }
+                    fridgeDuration = result.value.durationMinutes
+                }
+                is CallResult.Err -> Unit
+            }
+            fridgeLoading = false
+        }
+    }
+    // Use the animated hero when this build includes the model's asset pack.
     val heroFx = remember { Hero3dFx() }
     val hero3d = remember(model.key) { Hero3dAssets.available(ctx, model.key) }
+    val paintPicker: (@Composable () -> Unit)? = if (identifiedModel != null && cfg.vin.isNotBlank()) {
+        {
+            VehiclePaintPicker(identifiedModel, paint, savedPaint) { choice ->
+                val vin = cfg.vin
+                deps.config.update { current ->
+                    if (current.vin == vin) {
+                        val choices = current.vehiclePaintOverrides
+                        current.copy(vehiclePaintOverrides = if (choice == null) choices - vin else choices + (vin to choice))
+                    } else current
+                }
+            }
+        }
+    } else null
 
     // On success also kick a spaced status-refresh burst so the on-screen state (lock/windows/charge/
     // climate…) catches up once the car applies the command, instead of lagging to the next routine
@@ -342,6 +382,7 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
                         deps.config.update { it.copy(chargeLimitPct = pct) }
                     },
                 ),
+                paintPicker = paintPicker,
             )
         } else {
         // The animated rendered car replaces the static hero card when its asset pack is bundled.
@@ -352,7 +393,8 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
                 if (driving) HeroSpeedBadge(heroSpeed, heroSpeedUnit, Modifier.align(Alignment.TopEnd).padding(end = 20.dp))
             }
         } else Hero(model, paint, charging, soc, powerKw, driving = driving, speedNum = heroSpeed,
-            speedUnit = heroSpeedUnit, loading = info == null)
+            speedUnit = heroSpeedUnit, loading = info == null, showPaintLabel = paintPicker == null)
+        paintPicker?.invoke()
 
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             StatItem(stringResource(R.string.vehicle_stat_central_lock), if (locked) stringResource(R.string.vehicle_status_locked) else stringResource(R.string.vehicle_status_unlocked), if (locked) Brand.good else Brand.energy, Modifier.weight(1f))
@@ -478,11 +520,41 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
         windowsOpen = windowsOpen, windowsVenting = windowsVenting, sunroofOpen = climate?.sunroofOpen == true,
         onCmd = { c, label -> showWindows = false; heroFx.onCommand(scope, c); fire(label) { deps.vehicleControl.send(c) } },
         onDismiss = { showWindows = false })
-    if (showFridge) FridgeSheet(
-        isOn = fridgeOn, initialTemp = fridgeTemp,
-        onTempChange = { t -> fridgeTemp = t; writeFridgeTemp(ctx, t) },
-        onSetOn = { on -> fridgeOn = on; writeFridgeOn(ctx, on) },
-        onCmd = { c, extra -> fireQuiet(ctx.getString(R.string.vehicle_fridge)) { deps.control.send(c, extra) } },
+    if (showFridge && fridgeProtocol != null) FridgeSheet(
+        isOn = fridgeOn,
+        initialTemp = fridgeTemp,
+        initialThermostat = fridgeThermostat,
+        showThermostat = fridgeProtocol == FridgeProtocol.ZAE || caps.fridgeThermostat,
+        busy = fridgeLoading || fridgeSending,
+        error = fridgeError,
+        onTempChange = { temp ->
+            if (fridgeProtocol == FridgeProtocol.ZAE) writeFridgeTemp(ctx, temp)
+        },
+        onCmd = { on, temp, thermostat ->
+            if (!fridgeSending) {
+                fridgeSending = true
+                fridgeError = null
+                val fridgeVin = cfg.vin
+                scope.launch {
+                    try {
+                        if (deps.config.current().vin != fridgeVin) return@launch
+                        val result = deps.control.sendFridge(fridgeProtocol, on, temp, thermostat, fridgeDuration)
+                        if (deps.config.current().vin != fridgeVin) return@launch
+                        when (result) {
+                            is CallResult.Ok -> {
+                                fridgeOn = on
+                                fridgeTemp = temp
+                                fridgeThermostat = thermostat
+                                if (fridgeProtocol == FridgeProtocol.ZAE) writeFridgeOn(ctx, on)
+                            }
+                            is CallResult.Err -> fridgeError = result.message
+                        }
+                    } finally {
+                        fridgeSending = false
+                    }
+                }
+            }
+        },
         onDismiss = { showFridge = false })
 }
 
@@ -530,6 +602,7 @@ private fun AuthAlertBanner(deps: Deps) {
 private fun Hero(
     model: CarModel, paint: PaintColor, charging: Boolean, soc: Float?, powerKw: Double?,
     driving: Boolean = false, speedNum: Int? = null, speedUnit: String = "km/h", loading: Boolean = false,
+    showPaintLabel: Boolean = true,
 ) {
     val trans = rememberInfiniteTransition(label = "charge")
     val breathe by trans.animateFloat(0.04f, 0.24f, infiniteRepeatable(tween(2400), RepeatMode.Reverse), label = "breathe")
@@ -552,10 +625,12 @@ private fun Hero(
         val bmp = rememberAssetBitmap(model.renderAsset)
         if (bmp != null) Image(bitmap = bmp, contentDescription = model.displayName,
             modifier = Modifier.fillMaxWidth().align(Alignment.Center).padding(horizontal = 4.dp).aspectRatio(16f / 8f))
-        Row(Modifier.align(Alignment.BottomStart).padding(14.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            Box(Modifier.size(13.dp).clip(CircleShape).background(paint.color))
-            Text(paint.name, color = Color.White.copy(alpha = .92f), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+        if (showPaintLabel) {
+            Row(Modifier.align(Alignment.BottomStart).padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Box(Modifier.size(13.dp).clip(CircleShape).background(paint.color))
+                Text(paint.name, color = Color.White.copy(alpha = .92f), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
         // Being driven: a live-speed badge in the top-right corner (falls back to a "Driving" chip when the
         // car is on but not reporting a road speed). Distinguishes an in-use car from a parked/idle one.
@@ -1057,42 +1132,53 @@ private fun ClimateSheet(
 private fun FridgeSheet(
     isOn: Boolean,
     initialTemp: Double,
+    initialThermostat: Boolean,
+    showThermostat: Boolean,
+    busy: Boolean,
+    error: String?,
     onTempChange: (Double) -> Unit,
-    onSetOn: (Boolean) -> Unit,
-    onCmd: (Command, List<ServiceParameter>) -> Unit,
+    onCmd: (Boolean, Double, Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var temp by remember { mutableStateOf(initialTemp) }
-    var on by remember { mutableStateOf(isOn) }
-    var constTemp by remember { mutableStateOf(true) }   // zae.model: constant-temperature (thermostat) hold
-    // Full ZAE ON param set; zae.temp is dot-decimal (Locale.US) or the car rejects a comma.
-    fun onParams() = listOf(
-        ServiceParameter("operation", "1"),
-        ServiceParameter("zae.model", if (constTemp) "1" else "0"),
-        ServiceParameter("zae.temp", String.format(java.util.Locale.US, "%.1f", temp)),
-    )
-    // Debounce: −/+ update the readout instantly, but send ONE ZAE command ~600 ms after the last change,
-    // and only while the fridge is ON (changing the setpoint while off just stores it for next power-on).
-    var dirty by remember { mutableStateOf(false) }
-    LaunchedEffect(temp, constTemp) {
-        onTempChange(temp)
-        if (!dirty || !on) return@LaunchedEffect
+    var temp by remember(initialTemp) { mutableStateOf(initialTemp) }
+    var constTemp by remember(initialThermostat) { mutableStateOf(initialThermostat) }
+    var pendingUpdate by remember { mutableStateOf(false) }
+    fun setTemperature(value: Double) {
+        if (busy || value !in -6.0..50.0) return
+        temp = value
+        onTempChange(value)
+        pendingUpdate = isOn
+    }
+    fun setThermostat(value: Boolean) {
+        if (busy) return
+        constTemp = value
+        pendingUpdate = isOn
+    }
+    fun togglePower() {
+        if (busy) return
+        pendingUpdate = false
+        onCmd(!isOn, temp, constTemp)
+    }
+    // Coalesce temperature and thermostat edits. Power taps send exactly one request.
+    LaunchedEffect(temp, constTemp, pendingUpdate) {
+        if (!pendingUpdate) return@LaunchedEffect
         delay(600)
-        onCmd(Command.FRIDGE_ON, onParams())
+        pendingUpdate = false
+        onCmd(true, temp, constTemp)
     }
     if (Brand.isStudio) {
         StudioSheet(onDismiss, stringResource(R.string.vehicle_refrigerator)) {
             StudioFridgeBody(
-                temp = temp, on = on, constTemp = constTemp,
-                onMinus = { if (temp > -6.0) { temp -= 1.0; dirty = true } },
-                onPlus = { if (temp < 50.0) { temp += 1.0; dirty = true } },
-                onConstTemp = { constTemp = it; if (on) dirty = true },
-                onPower = {
-                    on = !on; onSetOn(on)
-                    if (on) { dirty = true; onCmd(Command.FRIDGE_ON, onParams()) } else onCmd(Command.FRIDGE_OFF, emptyList())
-                },
+                temp = temp, on = isOn, constTemp = constTemp,
+                showThermostat = showThermostat,
+                onMinus = { setTemperature(temp - 1.0) },
+                onPlus = { setTemperature(temp + 1.0) },
+                onConstTemp = ::setThermostat,
+                onPower = ::togglePower,
             )
+            if (busy) CircularProgressIndicator(Modifier.size(20.dp))
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
         return
     }
@@ -1105,28 +1191,29 @@ private fun FridgeSheet(
                     .padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Icon(Icons.Filled.Kitchen, null, tint = if (on) Brand.accent else Brand.faint, modifier = Modifier.size(30.dp))
+                Icon(Icons.Filled.Kitchen, null, tint = if (isOn) Brand.accent else Brand.faint, modifier = Modifier.size(30.dp))
                 Text(stringResource(R.string.vehicle_celsius, temp.toInt()), fontSize = 34.sp, fontWeight = FontWeight.Bold)
-                Text(if (on) (if (constTemp) stringResource(R.string.vehicle_fridge_holding) else stringResource(R.string.vehicle_fridge_running)) else stringResource(R.string.vehicle_fridge_off), color = Brand.muted, fontSize = 12.sp)
+                Text(if (isOn) (if (constTemp) stringResource(R.string.vehicle_fridge_holding) else stringResource(R.string.vehicle_fridge_running)) else stringResource(R.string.vehicle_fridge_off), color = Brand.muted, fontSize = 12.sp)
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(R.string.vehicle_fridge_set_temp), color = Brand.muted, fontSize = 12.sp)
                     Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        StepBtn(stringResource(R.string.vehicle_step_minus)) { if (temp > -6.0) { temp -= 1.0; dirty = true } }
+                        StepBtn(stringResource(R.string.vehicle_step_minus)) { setTemperature(temp - 1.0) }
                         Text(stringResource(R.string.vehicle_celsius, temp.toInt()), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        StepBtn(stringResource(R.string.vehicle_step_plus)) { if (temp < 50.0) { temp += 1.0; dirty = true } }
+                        StepBtn(stringResource(R.string.vehicle_step_plus)) { setTemperature(temp + 1.0) }
                     }
                 }
-                CabinActionButton(Icons.Filled.AcUnit, stringResource(R.string.vehicle_const_temp), constTemp, Brand.accent) {
-                    constTemp = !constTemp; if (on) dirty = true   // re-sends via the LaunchedEffect (constTemp is a key)
+                if (showThermostat) {
+                    CabinActionButton(Icons.Filled.AcUnit, stringResource(R.string.vehicle_const_temp), constTemp, Brand.accent) {
+                        setThermostat(!constTemp)
+                    }
+                    Spacer(Modifier.width(12.dp))
                 }
-                Spacer(Modifier.width(12.dp))
-                CabinActionButton(Icons.Filled.PowerSettingsNew, stringResource(R.string.vehicle_fridge), on, Brand.good) {
-                    on = !on; onSetOn(on)
-                    if (on) { dirty = true; onCmd(Command.FRIDGE_ON, onParams()) } else onCmd(Command.FRIDGE_OFF, emptyList())
-                }
+                CabinActionButton(Icons.Filled.PowerSettingsNew, stringResource(R.string.vehicle_fridge), isOn, Brand.good, ::togglePower)
             }
+            if (busy) CircularProgressIndicator(Modifier.size(20.dp))
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
     }
 }

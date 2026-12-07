@@ -249,6 +249,16 @@
     <!-- VehicleScreen -->
     <!-- Studio look: Vehicle home -->
     <string name="vehicle_join_dot" translatable="false">" · "</string>
+    <string name="vehicle_paint">Paint · %1$s</string>
+    <string name="vehicle_paint_auto">Automatic</string>
+    <string name="vehicle_paint_selected">Selected</string>
+    <string name="vehicle_paint_custom">Custom</string>
+    <string name="vehicle_paint_custom_title">Custom paint</string>
+    <string name="vehicle_paint_hue">Hue</string>
+    <string name="vehicle_paint_saturation">Saturation</string>
+    <string name="vehicle_paint_brightness">Brightness</string>
+    <string name="vehicle_paint_hex">Hex colour</string>
+    <string name="vehicle_paint_hex_error">Enter six hex digits, like #566D63.</string>
     <string name="vehicle_percent_sign" translatable="false" formatted="false">%</string>
     <string name="aa_bullet" translatable="false">•</string>
     <string name="settings_dev_badge" translatable="false">DEV</string>

@@ -326,6 +326,8 @@ data class VehicleInfo(
     val appYearCode: String? = null,
     /** true = right-hand drive, false = left-hand drive, null = the cloud config did not say. */
     val rightHandDrive: Boolean? = null,
+    val appInnerCode: String? = null,
+    val alternatePaintValues: List<String> = emptyList(),
 )
 
 /** Tolerant parse of the (shape-varying) vehicle-list `data`. */
@@ -341,6 +343,7 @@ object VehicleGarage {
         val ownerFlag = (v["isOwner"] as? JsonPrimitive)?.contentOrNull?.let {
             it.equals("true", ignoreCase = true) || it == "1"
         } ?: false
+        val paintValues = listOfNotNull(s("colorName"), s("appColorCode"), s("colorCode"), materialColor(v)).distinct()
         return VehicleInfo(
             // v4.0 vehicle-list carries the model as appModelCode ("CC1E"=7GT) / appInnerCode
             // ("CX1E..."=7X), NOT modelName/seriesName - reading only the latter left model=null so
@@ -348,7 +351,7 @@ object VehicleGarage {
             // older names as fallbacks for other endpoints' shapes.
             model = s("modelName") ?: s("seriesName") ?: s("appModelCode") ?: s("appInnerCode")
                 ?: s("innerCode") ?: s("seriesCode"),
-            colorName = s("colorName") ?: s("appColorCode") ?: s("colorCode") ?: materialColor(v),
+            colorName = paintValues.firstOrNull(),
             nickName = s("nickName") ?: s("vehicleNickname") ?: s("vehNickname") ?: s("remark"),
             photoUrl = s("vehiclePhotoBig") ?: s("vehicleListImgUrl") ?: s("vehiclePhotoSmall"),
             vehicleId = s("id") ?: s("vehicleId") ?: s("relationId"),
@@ -356,6 +359,8 @@ object VehicleGarage {
             vin = s("vin"),
             appModelCode = s("appModelCode") ?: s("appInnerCode") ?: s("seriesCode"),
             appYearCode = s("appYearCode") ?: s("modelCode"),
+            appInnerCode = s("appInnerCode") ?: s("innerCode"),
+            alternatePaintValues = paintValues.drop(1),
         )
     }
 
@@ -1155,6 +1160,8 @@ data class EcarxControlResponse(
 // Presence of a functionCode = that remote function is supported on THIS car. The stock UI
 // hides unsupported buttons from this list. See VEHICLE_CAPABILITIES_FINDINGS.md.
 
+enum class FridgeProtocol { ZAE, ZAJ }
+
 /**
  * Supported-function flags for the current car. [known] is false when we couldn't fetch
  * the list (endpoint unverified / offline) — in that case every flag reads true so we
@@ -1186,6 +1193,8 @@ data class VehicleCapabilities(
      * never show a rear vent button the car lacks.
      */
     val rearSeatCoolConfirmed: Boolean = false,
+    val fridgeProtocol: FridgeProtocol? = null,
+    val fridgeThermostat: Boolean = false,
 ) {
     private fun has(vararg keys: String): Boolean =
         !known || keys.any { k -> codes.any { it.contains(k, ignoreCase = true) } }
@@ -1214,13 +1223,15 @@ data class VehicleCapabilities(
     val engineRes get() = has("C_RES")
     val rpa get() = has("RPA")
     val sentry get() = has("sentry")
-    // Fridge REMOTE CONTROL only: stock gates on functionCode "ZK_remote_fridge_control"
-    // (-> ZKRemoteFridgeControlSupported) and "ZK_remote_fridge_control_Advancer" + paramCode
-    // "refrigerator" (-> refrigeratorSupported). Do NOT match plain "fridge": the message_box
-    // codes ZK_fridge_fault_alarm / ZK_fridge_items_left_warning mean the car HAS a fridge (sends
-    // alarms) but say nothing about remote control - matching them showed a dead fridge tile on a
-    // 7X that only reports those alarms (2026-09-24).
-    val fridge get() = has("ZK_remote_fridge_control", "refrigerator")
+    val fridge get() = fridgeProtocol != null
+    fun fridgeProtocolFor(vehicle: VehicleInfo?): FridgeProtocol? {
+        // The stock app uses ZAE on the BX1E/BX1EA2 Zeekr X families.
+        val zeekrX = listOf(vehicle?.appInnerCode, vehicle?.appModelCode, vehicle?.model).any { value ->
+            val model = value?.uppercase()?.replace(" ", "")
+            model?.startsWith("BX1E") == true || model == "ZEEKRX" || model == "X"
+        }
+        return if (fridgeProtocol == FridgeProtocol.ZAJ && zeekrX) FridgeProtocol.ZAE else fridgeProtocol
+    }
     val fragrance get() = has("fragrance")
     val climate get() = has("climate")
     val seatHeat get() = has("seat_heating")
@@ -1289,9 +1300,23 @@ object VehicleCapabilityParse {
             (o["paramCode"] as? JsonPrimitive)?.contentOrNull == "new_seat_ventilation_position" &&
                 (pos == "second_row_left" || pos == "second_row_right")
         }
+        // Keep each function/parameter pair together. Advanced capabilities can also
+        // advertise a thermostat switch, and fridge alarm capabilities do not enable control.
+        val fridgeParameters = beans.filter { o ->
+            (o["functionCode"] as? JsonPrimitive)?.contentOrNull == "ZK_remote_fridge_control_Advancer"
+        }.mapNotNull { (it["paramCode"] as? JsonPrimitive)?.contentOrNull }
+        val legacyFridge = beans.any { o ->
+            (o["functionCode"] as? JsonPrimitive)?.contentOrNull == "ZK_remote_fridge_control"
+        }
+        val fridgeProtocol = when {
+            "refrigerator" in fridgeParameters -> FridgeProtocol.ZAJ
+            legacyFridge -> FridgeProtocol.ZAE
+            else -> null
+        }
         return VehicleCapabilities(
             codes, sunroofConfirmed = sunroof, sunshadeConfirmed = sunshade, seatCoolConfirmed = seatCool,
-            rearSeatCoolConfirmed = rearSeatCool,
+            rearSeatCoolConfirmed = rearSeatCool, fridgeProtocol = fridgeProtocol,
+            fridgeThermostat = "thermostatic_switch" in fridgeParameters,
         )
     }
 }

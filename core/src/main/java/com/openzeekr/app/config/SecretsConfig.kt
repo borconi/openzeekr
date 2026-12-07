@@ -85,6 +85,8 @@ data class SecretsConfig(
     /** All vehicles on the account (from the login vehicle-list), for the car switcher. The [vin] above
      *  is whichever of these is active. Empty on a single-car account (still works - [vin] is set). */
     val vehicles: List<VehicleRef> = emptyList(),
+    /** Manual paint by VIN. Values are factory paint names or custom #RRGGBB colours. */
+    val vehiclePaintOverrides: Map<String, String> = emptyMap(),
     /** Whether this account owns the active vehicle (vehicle-list `isOwner`). Drives the
      *  provisioning path automatically: owner → create-owner-blu-key, shared → key-list. */
     val isOwner: Boolean = false,
@@ -283,7 +285,7 @@ data class SecretsConfig(
         azureToken = "", xchangerToken = "", xchangerClientId = "",
         // account / vehicle identity
         userId = "", accountUuid = "", isOwner = false,
-        vin = "", carNickname = "", vehicles = emptyList(),
+        vin = "", carNickname = "", vehicles = emptyList(), vehiclePaintOverrides = emptyMap(),
         deviceIdentifier = "", appInstanceId = "",
         // location + car BLE identity
         sentryExclusionZones = emptyList(), proximityExclusionZones = emptyList(),

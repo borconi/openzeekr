@@ -328,6 +328,7 @@ data class VehicleInfo(
     val rightHandDrive: Boolean? = null,
     val appInnerCode: String? = null,
     val alternatePaintValues: List<String> = emptyList(),
+    val grilleFinish: GrilleFinish? = null,
 )
 
 /** Tolerant parse of the (shape-varying) vehicle-list `data`. */
@@ -361,6 +362,7 @@ object VehicleGarage {
             appYearCode = s("appYearCode") ?: s("modelCode"),
             appInnerCode = s("appInnerCode") ?: s("innerCode"),
             alternatePaintValues = paintValues.drop(1),
+            grilleFinish = reportedGrilleFinish(v),
         )
     }
 

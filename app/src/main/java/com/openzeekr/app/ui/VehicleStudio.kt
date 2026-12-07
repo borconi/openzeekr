@@ -106,8 +106,8 @@ internal class StudioHomeState(
     val paint: PaintColor,
     /** True until the car's identity (model, colour) has loaded. */
     val loading: Boolean,
-    /** A rendered asset pack exists for this model; [heroStatus] and [heroFx] drive it. */
-    val hero3d: Boolean,
+    /** Key of the selected asset pack, driven by [heroStatus] and [heroFx]. */
+    val heroPack: String?,
     val heroStatus: Hero3dStatus,
     val heroFx: Hero3dFx,
     val soc: Float?,
@@ -171,10 +171,10 @@ internal class StudioHomeActions(
 )
 
 @Composable
-internal fun StudioHome(s: StudioHomeState, a: StudioHomeActions, paintPicker: (@Composable () -> Unit)?) {
+internal fun StudioHome(s: StudioHomeState, a: StudioHomeActions, appearancePickers: (@Composable () -> Unit)?) {
     val dot = stringResource(R.string.vehicle_join_dot)
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        StudioHeroCard(s, a.onChargeLimit, paintPicker)
+        StudioHeroCard(s, a.onChargeLimit, appearancePickers)
         SlideToLock(s.locked, s.lockBusy, a.onLockToggle)
 
         // Large tiles: one per control that opens a page or acts on the car. Built as a list and laid out two
@@ -282,7 +282,7 @@ internal fun StudioHome(s: StudioHomeState, a: StudioHomeActions, paintPicker: (
 // ---------------------------------------------------------------------------------------------- hero
 
 @Composable
-private fun StudioHeroCard(s: StudioHomeState, onChargeLimit: (Int) -> Unit, paintPicker: (@Composable () -> Unit)?) {
+private fun StudioHeroCard(s: StudioHomeState, onChargeLimit: (Int) -> Unit, appearancePickers: (@Composable () -> Unit)?) {
     val shape = RoundedCornerShape(28.dp)
     val dot = stringResource(R.string.vehicle_join_dot)
     val dash = stringResource(R.string.vehicle_dash)
@@ -329,7 +329,7 @@ private fun StudioHeroCard(s: StudioHomeState, onChargeLimit: (Int) -> Unit, pai
                 s.loading -> Box(Modifier.fillMaxWidth().aspectRatio(2f), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(30.dp), color = Brand.muted, strokeWidth = 3.dp)
                 }
-                s.hero3d -> Hero3d(s.model.key, s.paint.color, s.heroStatus, s.heroFx)
+                s.heroPack != null -> Hero3d(s.heroPack, s.paint.color, s.heroStatus, s.heroFx)
                 else -> {
                     // No rendered pack for this model: the press picture, as the classic look shows it.
                     val bmp = rememberAssetBitmap(s.model.renderAsset)
@@ -341,14 +341,14 @@ private fun StudioHeroCard(s: StudioHomeState, onChargeLimit: (Int) -> Unit, pai
             if (s.driving) HeroSpeedBadge(s.speed, s.speedUnit, Modifier.align(Alignment.TopEnd).padding(end = 16.dp))
         }
 
-        paintPicker?.invoke()
+        appearancePickers?.invoke()
 
         // While charging: how fast, at what current, and how long is left.
         if (s.charging) ChargingStrip(s.powerKw, s.phases, s.chargeAmps, s.chargeVolts, s.timeToFullMin, s.chargeLimitPct,
             Modifier.padding(horizontal = 14.dp).padding(bottom = 12.dp))
 
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (paintPicker == null && !s.hero3d && !s.loading && s.paint.name.isNotBlank()) {
+            if (appearancePickers == null && s.heroPack == null && !s.loading && s.paint.name.isNotBlank()) {
                 Box(Modifier.size(12.dp).clip(CircleShape).background(s.paint.color))
                 Text(s.paint.name, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 7.dp))

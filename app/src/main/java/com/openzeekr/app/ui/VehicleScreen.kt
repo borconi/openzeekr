@@ -23,6 +23,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -97,6 +99,7 @@ import com.openzeekr.app.config.Units
 import com.openzeekr.app.net.model.ClimateStatusVo
 import com.openzeekr.app.net.model.ElectricStatusVo
 import com.openzeekr.app.net.model.FridgeProtocol
+import com.openzeekr.app.net.model.GrilleFinish
 import com.openzeekr.app.net.model.ServiceParameter
 import com.openzeekr.app.net.model.VehicleInfo
 import com.openzeekr.app.net.model.VehicleStatusBean
@@ -112,7 +115,7 @@ import kotlin.math.roundToInt
  * model/colour/render auto-detected from the vehicle-list. Charging & climate open
  * bottom-sheets wired to the reversed command catalog.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
@@ -239,16 +242,31 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     }
     // Use the animated hero when this build includes the model's asset pack.
     val heroFx = remember { Hero3dFx() }
-    val hero3d = remember(model.key) { Hero3dAssets.available(ctx, model.key) }
-    val paintPicker: (@Composable () -> Unit)? = if (identifiedModel != null && cfg.vin.isNotBlank()) {
+    val savedGrille = cfg.vehicleGrilleOverrides[cfg.vin]
+    val grille = savedGrille ?: info?.grilleFinish ?: GrilleFinish.BODY_COLOUR
+    val renderKey = model.heroRenderKey(grille)
+    val heroPack = remember(ctx, renderKey) { renderKey.takeIf { Hero3dAssets.available(ctx, it) } }
+    val appearancePickers: (@Composable () -> Unit)? = if (identifiedModel != null && cfg.vin.isNotBlank()) {
+        val vin = cfg.vin
         {
-            VehiclePaintPicker(identifiedModel, paint, savedPaint) { choice ->
-                val vin = cfg.vin
-                deps.config.update { current ->
-                    if (current.vin == vin) {
-                        val choices = current.vehiclePaintOverrides
-                        current.copy(vehiclePaintOverrides = if (choice == null) choices - vin else choices + (vin to choice))
-                    } else current
+            FlowRow {
+                VehiclePaintPicker(identifiedModel, paint, savedPaint) { choice ->
+                    deps.config.update { current ->
+                        if (current.vin == vin) {
+                            val choices = current.vehiclePaintOverrides
+                            current.copy(vehiclePaintOverrides = if (choice == null) choices - vin else choices + (vin to choice))
+                        } else current
+                    }
+                }
+                if (identifiedModel.key == "009") {
+                    VehicleGrillePicker(grille, savedGrille) { choice ->
+                        deps.config.update { current ->
+                            if (current.vin == vin) {
+                                val choices = current.vehicleGrilleOverrides
+                                current.copy(vehicleGrilleOverrides = if (choice == null) choices - vin else choices + (vin to choice))
+                            } else current
+                        }
+                    }
                 }
             }
         }
@@ -340,7 +358,7 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
             StudioHome(
                 StudioHomeState(
                     model = model, paint = paint, loading = info == null,
-                    hero3d = hero3d, heroStatus = heroStatus, heroFx = heroFx,
+                    heroPack = heroPack, heroStatus = heroStatus, heroFx = heroFx,
                     soc = soc,
                     range = rangeStr?.let { s -> s.toDoubleOrNull()?.let { Units.distance(it, cfg.distanceUnit) } ?: ctx.getString(R.string.vehicle_range_km, s) },
                     avgConsumption = elec?.avgConsumption?.let { fmt1(it) },
@@ -382,19 +400,19 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
                         deps.config.update { it.copy(chargeLimitPct = pct) }
                     },
                 ),
-                paintPicker = paintPicker,
+                appearancePickers = appearancePickers,
             )
         } else {
         // The animated rendered car replaces the static hero card when its asset pack is bundled.
         // Everything else keeps the classic hero.
-        if (hero3d && info != null) {
+        if (heroPack != null && info != null) {
             Box {
-                Hero3d(model.key, paint.color, heroStatus, heroFx)
+                Hero3d(heroPack, paint.color, heroStatus, heroFx)
                 if (driving) HeroSpeedBadge(heroSpeed, heroSpeedUnit, Modifier.align(Alignment.TopEnd).padding(end = 20.dp))
             }
         } else Hero(model, paint, charging, soc, powerKw, driving = driving, speedNum = heroSpeed,
-            speedUnit = heroSpeedUnit, loading = info == null, showPaintLabel = paintPicker == null)
-        paintPicker?.invoke()
+            speedUnit = heroSpeedUnit, loading = info == null, showPaintLabel = appearancePickers == null)
+        appearancePickers?.invoke()
 
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             StatItem(stringResource(R.string.vehicle_stat_central_lock), if (locked) stringResource(R.string.vehicle_status_locked) else stringResource(R.string.vehicle_status_unlocked), if (locked) Brand.good else Brand.energy, Modifier.weight(1f))

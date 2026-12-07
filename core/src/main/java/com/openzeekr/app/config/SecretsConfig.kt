@@ -1,6 +1,7 @@
 package com.openzeekr.app.config
 
 import android.annotation.SuppressLint
+import com.openzeekr.app.net.model.GrilleFinish
 import com.openzeekr.app.util.NativeSecrets
 import com.openzeekr.core.BuildConfig
 import kotlinx.serialization.SerialName
@@ -87,6 +88,7 @@ data class SecretsConfig(
     val vehicles: List<VehicleRef> = emptyList(),
     /** Manual paint by VIN. Values are factory paint names or custom #RRGGBB colours. */
     val vehiclePaintOverrides: Map<String, String> = emptyMap(),
+    val vehicleGrilleOverrides: Map<String, GrilleFinish> = emptyMap(),
     /** Whether this account owns the active vehicle (vehicle-list `isOwner`). Drives the
      *  provisioning path automatically: owner → create-owner-blu-key, shared → key-list. */
     val isOwner: Boolean = false,
@@ -285,7 +287,8 @@ data class SecretsConfig(
         azureToken = "", xchangerToken = "", xchangerClientId = "",
         // account / vehicle identity
         userId = "", accountUuid = "", isOwner = false,
-        vin = "", carNickname = "", vehicles = emptyList(), vehiclePaintOverrides = emptyMap(),
+        vin = "", carNickname = "", vehicles = emptyList(),
+        vehiclePaintOverrides = emptyMap(), vehicleGrilleOverrides = emptyMap(),
         deviceIdentifier = "", appInstanceId = "",
         // location + car BLE identity
         sentryExclusionZones = emptyList(), proximityExclusionZones = emptyList(),

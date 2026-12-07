@@ -1,0 +1,11 @@
+Zeekr 009 360-degree rendered artwork
+
+Rendered in Blender from the licensed Zeeker 009 version 2024 China Luxury MPV
+3D model by imperza911, CGTrader product 4382803.
+https://www.cgtrader.com/3d-models/car/luxury-car/zeeker-009-version-2024-china-luxury-mpv
+
+These raster renders are distributed as part of OpenZeekr under the
+CGTrader Royalty Free License (No AI), sections 21A and 21B.
+https://www.cgtrader.com/pages/terms-and-conditions
+
+The application code is separately licensed under the MIT License.

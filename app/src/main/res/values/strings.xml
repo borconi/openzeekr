@@ -250,6 +250,9 @@
     <!-- Studio look: Vehicle home -->
     <string name="vehicle_join_dot" translatable="false">" · "</string>
     <string name="vehicle_paint">Paint · %1$s</string>
+    <string name="vehicle_grille">Grille · %1$s</string>
+    <string name="vehicle_grille_body_colour">Body colour</string>
+    <string name="vehicle_grille_chrome">Chrome</string>
     <string name="vehicle_paint_auto">Automatic</string>
     <string name="vehicle_paint_selected">Selected</string>
     <string name="vehicle_paint_custom">Custom</string>

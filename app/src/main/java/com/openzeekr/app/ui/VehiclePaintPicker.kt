@@ -46,6 +46,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.openzeekr.app.R
+import com.openzeekr.app.net.model.GrilleFinish
 
 @Composable
 internal fun VehiclePaintPicker(model: CarModel, paint: PaintColor, selectedOverride: String?, onSelect: (String?) -> Unit) {
@@ -103,6 +104,37 @@ internal fun VehiclePaintPicker(model: CarModel, paint: PaintColor, selectedOver
             onSelect(color.toPaintHex())
         }
     }
+}
+
+@Composable
+internal fun VehicleGrillePicker(grille: GrilleFinish, selectedOverride: GrilleFinish?, onSelect: (GrilleFinish?) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedIcon: @Composable () -> Unit = {
+        Icon(Icons.Filled.Check, contentDescription = stringResource(R.string.vehicle_paint_selected))
+    }
+    Box {
+        TextButton(onClick = { expanded = true }) {
+            Text(stringResource(R.string.vehicle_grille, stringResource(grille.labelResource())))
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            for (option in listOf(null) + GrilleFinish.entries) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(option.labelResource())) },
+                    trailingIcon = selectedIcon.takeIf { option == selectedOverride },
+                    onClick = {
+                        expanded = false
+                        onSelect(option)
+                    },
+                )
+            }
+        }
+    }
+}
+
+private fun GrilleFinish?.labelResource(): Int = when (this) {
+    null -> R.string.vehicle_paint_auto
+    GrilleFinish.BODY_COLOUR -> R.string.vehicle_grille_body_colour
+    GrilleFinish.CHROME -> R.string.vehicle_grille_chrome
 }
 
 private val hueGradient = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)

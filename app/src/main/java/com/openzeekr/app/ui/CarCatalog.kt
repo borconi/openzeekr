@@ -2,6 +2,7 @@ package com.openzeekr.app.ui
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import com.openzeekr.app.net.model.GrilleFinish
 
 /**
  * Per-model paint palettes + white render. Zeekr publishes no official hex, so these
@@ -48,6 +49,10 @@ data class CarModel(
     val bodyAsset: String? = null,
     val detailsAsset: String? = null,
 )
+
+/** 009s share the same body render with separate turntable packs for the two grille finishes. */
+internal fun CarModel.heroRenderKey(grille: GrilleFinish?): String =
+    if (key == "009" && grille == GrilleFinish.CHROME) "009-chrome" else key
 
 object CarCatalog {
     private fun c(rgb: Long) = Color(0xFF000000 or rgb)

@@ -1,0 +1,205 @@
+{
+  "canvas": [
+    1280,
+    640
+  ],
+  "ambient_glow": 0.1,
+  "car_x": [
+    218,
+    1075
+  ],
+  "car_y": [
+    119,
+    557
+  ],
+  "steps": 1,
+  "w_albedo": 0.86,
+  "body": {
+    "x": 118,
+    "y": 114,
+    "w": "body-w.webp",
+    "k": "body-k.webp"
+  },
+  "parts": {},
+  "part_order": [],
+  "wheels": [],
+  "spin": {
+    "frames": [
+      null,
+      {
+        "x": 104,
+        "y": 126,
+        "w": "turn-01-w.webp",
+        "k": "turn-01-k.webp"
+      },
+      {
+        "x": 106,
+        "y": 140,
+        "w": "turn-02-w.webp",
+        "k": "turn-02-k.webp"
+      },
+      {
+        "x": 128,
+        "y": 152,
+        "w": "turn-03-w.webp",
+        "k": "turn-03-k.webp"
+      },
+      {
+        "x": 112,
+        "y": 156,
+        "w": "turn-04-w.webp",
+        "k": "turn-04-k.webp"
+      },
+      {
+        "x": 102,
+        "y": 156,
+        "w": "turn-05-w.webp",
+        "k": "turn-05-k.webp"
+      },
+      {
+        "x": 110,
+        "y": 156,
+        "w": "turn-06-w.webp",
+        "k": "turn-06-k.webp"
+      },
+      {
+        "x": 136,
+        "y": 158,
+        "w": "turn-07-w.webp",
+        "k": "turn-07-k.webp"
+      },
+      {
+        "x": 180,
+        "y": 160,
+        "w": "turn-08-w.webp",
+        "k": "turn-08-k.webp"
+      },
+      {
+        "x": 236,
+        "y": 162,
+        "w": "turn-09-w.webp",
+        "k": "turn-09-k.webp"
+      },
+      {
+        "x": 306,
+        "y": 160,
+        "w": "turn-10-w.webp",
+        "k": "turn-10-k.webp"
+      },
+      {
+        "x": 332,
+        "y": 160,
+        "w": "turn-11-w.webp",
+        "k": "turn-11-k.webp"
+      },
+      {
+        "x": 258,
+        "y": 162,
+        "w": "turn-12-w.webp",
+        "k": "turn-12-k.webp"
+      },
+      {
+        "x": 198,
+        "y": 160,
+        "w": "turn-13-w.webp",
+        "k": "turn-13-k.webp"
+      },
+      {
+        "x": 150,
+        "y": 158,
+        "w": "turn-14-w.webp",
+        "k": "turn-14-k.webp"
+      },
+      {
+        "x": 118,
+        "y": 158,
+        "w": "turn-15-w.webp",
+        "k": "turn-15-k.webp"
+      },
+      {
+        "x": 104,
+        "y": 156,
+        "w": "turn-16-w.webp",
+        "k": "turn-16-k.webp"
+      },
+      {
+        "x": 106,
+        "y": 156,
+        "w": "turn-17-w.webp",
+        "k": "turn-17-k.webp"
+      },
+      {
+        "x": 128,
+        "y": 154,
+        "w": "turn-18-w.webp",
+        "k": "turn-18-k.webp"
+      },
+      {
+        "x": 112,
+        "y": 144,
+        "w": "turn-19-w.webp",
+        "k": "turn-19-k.webp"
+      },
+      {
+        "x": 102,
+        "y": 130,
+        "w": "turn-20-w.webp",
+        "k": "turn-20-k.webp"
+      },
+      {
+        "x": 110,
+        "y": 118,
+        "w": "turn-21-w.webp",
+        "k": "turn-21-k.webp"
+      },
+      {
+        "x": 136,
+        "y": 108,
+        "w": "turn-22-w.webp",
+        "k": "turn-22-k.webp"
+      },
+      {
+        "x": 180,
+        "y": 102,
+        "w": "turn-23-w.webp",
+        "k": "turn-23-k.webp"
+      },
+      {
+        "x": 236,
+        "y": 96,
+        "w": "turn-24-w.webp",
+        "k": "turn-24-k.webp"
+      },
+      {
+        "x": 306,
+        "y": 94,
+        "w": "turn-25-w.webp",
+        "k": "turn-25-k.webp"
+      },
+      {
+        "x": 332,
+        "y": 94,
+        "w": "turn-26-w.webp",
+        "k": "turn-26-k.webp"
+      },
+      {
+        "x": 258,
+        "y": 96,
+        "w": "turn-27-w.webp",
+        "k": "turn-27-k.webp"
+      },
+      {
+        "x": 198,
+        "y": 98,
+        "w": "turn-28-w.webp",
+        "k": "turn-28-k.webp"
+      },
+      {
+        "x": 150,
+        "y": 106,
+        "w": "turn-29-w.webp",
+        "k": "turn-29-k.webp"
+      }
+    ]
+  }
+}

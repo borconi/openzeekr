@@ -178,6 +178,7 @@ internal class H3Pack(
     val lights: H3Layer?, val neonLines: H3Layer?, val neonGlow: H3Layer?,
     /** Number of turntable angles (0 = no turntable in this pack) and a loader that tints one of them. */
     val spinCount: Int, val spinFrame: (Int) -> H3Layer?,
+    val ambientGlow: Float,
 )
 
 object Hero3dAssets {
@@ -298,6 +299,7 @@ object Hero3dAssets {
                 lights = plain(ctx, dir, m.optJSONObject("lights")),
                 neonLines = plain(ctx, dir, m.optJSONObject("neon_lines")),
                 neonGlow = plain(ctx, dir, m.optJSONObject("neon_glow")),
+                ambientGlow = m.optDouble("ambient_glow", 1.0).toFloat().coerceIn(0f, 1f),
                 spinCount = spinJ?.length() ?: 0,
                 spinFrame = { i -> painted(ctx, dir, spinJ?.optJSONObject(i), tint, curve) },
             )
@@ -398,9 +400,8 @@ private fun Hero3dCanvas(p: H3Pack, status: Hero3dStatus, fx: Hero3dFx, spin: Li
     val sweep by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(1900, easing = LinearEasing), RepeatMode.Restart), label = "sweep")
     val pulse by loop.animateFloat(0.55f, 1f, infiniteRepeatable(tween(1300), RepeatMode.Reverse), label = "pulse")
     val streak = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.13f)
-    // Every car stands in a soft pool of light, behind and under it: on the dark app background a dark car
-    // (and any car's black roof and sills) would otherwise lose its outline. Only a light background skips it.
-    val pool = if (MaterialTheme.colorScheme.background.luminance() < 0.2f) 1f else 0f
+    // A pack can set a lower fill level when its artwork already has enough contrast in dark mode.
+    val pool = if (MaterialTheme.colorScheme.background.luminance() < 0.2f) p.ambientGlow else 0f
 
     // Drag sideways to turn the car. Away from the home angle the pre-rendered turntable frame is shown (car
     // shut, no effects); a moment after letting go the car turns back home and the live hero takes over again.

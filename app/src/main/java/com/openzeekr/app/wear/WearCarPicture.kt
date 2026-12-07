@@ -14,6 +14,7 @@ import com.openzeekr.app.ui.CarCatalog
 import com.openzeekr.app.ui.H3Layer
 import com.openzeekr.app.ui.H3Pack
 import com.openzeekr.app.ui.Hero3dAssets
+import com.openzeekr.app.ui.heroRenderKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -33,7 +34,7 @@ import kotlin.math.roundToInt
  */
 object WearCarPicture {
     /** Bump when the way the picture is composed changes, so watches drop their stored copy. */
-    private const val VERSION = 1
+    private const val VERSION = 2
 
     /** Width of the picture sent to the watch, in pixels: enough for a 480 px round screen at 80 % width. */
     private const val TARGET_WIDTH = 400
@@ -69,14 +70,15 @@ object WearCarPicture {
         }
         val info = who.info
         val model = CarCatalog.forModel(info.model, info.appModelCode, info.appInnerCode)
+        val renderKey = model.heroRenderKey(config.vehicleGrilleOverrides[vin] ?: info.grilleFinish)
         // No rendered pack for this model: say so (an empty id), so a watch that still shows another car's
         // picture - the user switched cars - drops it.
-        if (!Hero3dAssets.available(ctx, model.key)) return WearCarImage("", null, null).encode()
+        if (!Hero3dAssets.available(ctx, renderKey)) return WearCarImage("", null, null).encode()
         val paint = CarCatalog.colorFor(model, info.colorName, info.alternatePaintValues, config.vehiclePaintOverrides[vin])
-        val id = "${Hero3dAssets.packKey(model.key)}|${Integer.toHexString(paint.color.toArgb())}|v$VERSION"
+        val id = "${Hero3dAssets.packKey(renderKey)}|${Integer.toHexString(paint.color.toArgb())}|v$VERSION"
         if (id == knownId) return WearCarImage(id, null, null).encode()
         synchronized(this) { if (cachedId == id) cached?.let { return it } }
-        val pack = Hero3dAssets.load(ctx, model.key, paint.color) ?: return null
+        val pack = Hero3dAssets.load(ctx, renderKey, paint.color) ?: return null
         val bytes = withContext(Dispatchers.Default) { runCatching { compose(pack, id) }.getOrNull() } ?: return null
         synchronized(this) { cachedId = id; cached = bytes }
         return bytes

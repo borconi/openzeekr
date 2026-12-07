@@ -4,6 +4,7 @@ import android.util.Base64
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.net.ApiClient
 import com.openzeekr.app.net.model.FridgeProtocol
+import com.openzeekr.app.net.model.GrilleFinish
 import com.openzeekr.app.net.model.LoginRequest
 import com.openzeekr.app.net.model.RemoteControlResponse
 import com.openzeekr.app.net.model.SentryLiveTokenReq
@@ -15,6 +16,7 @@ import com.openzeekr.app.net.model.VehicleGarage
 import com.openzeekr.app.net.model.VehicleInfo
 import com.openzeekr.app.net.model.VehicleStatus
 import com.openzeekr.app.net.model.VehicleStatusBean
+import com.openzeekr.app.net.model.reportedGrilleFinish
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.contentOrNull
@@ -78,6 +80,7 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
         val paintValues: List<String>,
         val seriesName: String,
         val rightHandDrive: Boolean?,
+        val grilleFinish: GrilleFinish?,
     )
 
     /**
@@ -286,6 +289,7 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
                     alternatePaintValues = paints.drop(1),
                     model = cfg?.seriesName?.ifBlank { null } ?: info.model,
                     rightHandDrive = cfg?.rightHandDrive,
+                    grilleFinish = cfg?.grilleFinish ?: info.grilleFinish,
                 )
             } else info
             colored?.also { if (it.isOwner != store.current().isOwner) store.update { c -> c.copy(isOwner = it.isOwner) } }
@@ -312,7 +316,10 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
             val exterior = data["exDecoration"] as? kotlinx.serialization.json.JsonObject
             val paints = listOf(str(exterior?.get("featureName")), str(exterior?.get("featureCode")))
                 .filter { it.isNotBlank() }
-            VehicleConfigInfo(paints, seriesName = str(data["seriesName"]), rightHandDrive = steeringSide(data))
+            VehicleConfigInfo(
+                paints, seriesName = str(data["seriesName"]), rightHandDrive = steeringSide(data),
+                grilleFinish = reportedGrilleFinish(data),
+            )
         }.getOrNull()
         if (info != null && info.paintValues.isNotEmpty()) configCache[vin] = info
         com.openzeekr.app.util.Logx.d("veh",

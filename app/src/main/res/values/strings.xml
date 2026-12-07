@@ -780,6 +780,9 @@
     <string name="sched_name">Name</string>
     <string name="sched_departure_time">Departure time</string>
     <string name="sched_repeat_on">Repeat on (pick at least one day)</string>
+    <string name="sched_once">Once</string>
+    <string name="sched_cycle">Cycle</string>
+    <string name="sched_departure_limit">You can save up to five departures.</string>
     <string name="sched_cabin_preheat">Cabin preheat</string>
     <string name="sched_battery_preheat">Battery preheat</string>
     <string name="sched_create">Create</string>

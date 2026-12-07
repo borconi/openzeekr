@@ -1054,7 +1054,7 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
                 runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
                 // #36 diagnostic: if the car's readback shape changed and the strict model throws, surface
                 // WHY (the missing/changed field) instead of a bare failure on the schedule screen.
-                runCatching { client.api.getTravelPlans().data.orEmpty().filter { it.displaySts != 0 } }
+                runCatching { client.api.getTravelPlans().data.orEmpty().filter { it.displaySts == 1 } }
                     .onFailure { com.openzeekr.app.util.Logx.w("schedule", "departures(): getTravelPlans parse FAILED: ${it.message}") }
                     .getOrThrow()
             }

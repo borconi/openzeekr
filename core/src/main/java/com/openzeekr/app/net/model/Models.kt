@@ -201,8 +201,9 @@ data class TravelFragranceSetting(
  * A departure/booking-travel entry. Mirrors stock `BookingTravelSetting`. Field order matches the
  * stock bean's constructor. `btId` identifies an existing entry. `sts` = 1 on / 0 off.
  * `displaySts` is 0 for a deleted slot and 1 for a plan that belongs in the schedule list.
- * `temporaryTime` is a one-off departure ("HH:mm:00" / date-time); `cycleTimes` holds the recurring
- * weekly departures. `preHeatSts` toggles battery preheat. The climate/seat/wheel/fragrance blocks
+ * `bookingType` is 1 for Once and 0 for Cycle. `temporaryTime` holds the departure date and time,
+ * and `cycleTimes` selects the weekdays for Cycle. `preHeatSts` toggles battery preheat.
+ * The climate/seat/wheel/fragrance blocks
  * are optional and drop out of the JSON when unused.
  */
 @Serializable

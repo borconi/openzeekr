@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -85,6 +86,7 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
     // ---- departure schedule state ----
     val departures = remember { mutableStateListOf<BookingTravelSetting>() }
     var depLoading by remember { mutableStateOf(true) }
+    var depSaving by remember { mutableStateOf(false) }
     var showAddDeparture by remember { mutableStateOf(false) }
 
     suspend fun reloadCharge() {
@@ -137,32 +139,40 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
         // Optimistic: the car applies this asynchronously (returns a sessionId) and may
         // be asleep, so an immediate re-GET reads the OLD state and would revert the
         // toggle. Reflect the intended state locally; the car syncs when it next wakes.
+        if (depLoading || depSaving) return
         val updated = d.copy(sts = if (on) 1 else 0)
-        val idx = departures.indexOfFirst { it.btId == d.btId }
+        depSaving = true
         scope.launch {
-            val r = deps.schedule.updateDeparture(updated.sanitizedForWrite())
-            when (r) {
-                is CallResult.Ok -> {
-                    if (idx >= 0) departures[idx] = updated
-                    snackbar(if (on) ctx.getString(R.string.sched_departure_enabled) else ctx.getString(R.string.sched_departure_disabled))
+            try {
+                when (val r = deps.schedule.updateDeparture(updated.sanitizedForWrite())) {
+                    is CallResult.Ok -> {
+                        val index = departures.indexOfFirst { it.btId == d.btId }
+                        if (index >= 0) departures[index] = updated
+                        snackbar(ctx.getString(if (on) R.string.sched_departure_enabled else R.string.sched_departure_disabled))
+                    }
+                    is CallResult.Err -> snackbar(ctx.getString(R.string.sched_update_failed, r.message))
                 }
-                is CallResult.Err -> snackbar(ctx.getString(R.string.sched_update_failed, r.message))
+            } finally {
+                depSaving = false
             }
         }
     }
 
     fun deleteDeparture(d: BookingTravelSetting) {
-        // Departures are fixed car-side slots; "delete" disables the slot (command stop).
-        // Optimistic local update for the same async/asleep reason as the toggle.
-        val idx = departures.indexOfFirst { it.btId == d.btId }
+        if (depLoading || depSaving) return
+        depSaving = true
         scope.launch {
-            val r = deps.schedule.deleteDeparture(d.sanitizedForWrite())
-            when (r) {
-                is CallResult.Ok -> {
-                    if (idx >= 0) departures[idx] = d.copy(sts = 0)
-                    snackbar(ctx.getString(R.string.sched_departure_deleted))
+            try {
+                when (val r = deps.schedule.deleteDeparture(d.sanitizedForWrite())) {
+                    is CallResult.Ok -> {
+                        // The cloud accepted the stop command. The car can apply it asynchronously.
+                        departures.removeAll { it.btId == d.btId }
+                        snackbar(ctx.getString(R.string.sched_departure_deleted))
+                    }
+                    is CallResult.Err -> snackbar(ctx.getString(R.string.sched_delete_failed, r.message))
                 }
-                is CallResult.Err -> snackbar(ctx.getString(R.string.sched_delete_failed, r.message))
+            } finally {
+                depSaving = false
             }
         }
     }
@@ -173,7 +183,7 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
             StudioScheduleState(
                 chargeLoading = chargeLoading, chargeEnabled = chargeEnabled, chargeStart = chargeStart, chargeEnd = chargeEnd,
                 keepCharging = keepCharging, chargeSaving = chargeSaving,
-                departuresLoading = depLoading, departures = departures,
+                departuresLoading = depLoading, departuresSaving = depSaving, departures = departures,
             ),
             StudioScheduleActions(
                 onPickStart = { pickTime(ctx, chargeStart, withSeconds = false) { chargeStart = it } },
@@ -242,12 +252,15 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
                 departures.forEach { d ->
                     DepartureRow(
                         setting = d,
+                        enabled = !depSaving,
                         onToggle = { on -> toggleDeparture(d, on) },
                         onDelete = { deleteDeparture(d) },
                     )
                 }
             }
-            PrimaryButton(stringResource(R.string.sched_add_departure), Modifier.fillMaxWidth()) { showAddDeparture = true }
+            PrimaryButton(
+                stringResource(R.string.sched_add_departure), Modifier.fillMaxWidth(), enabled = !depLoading && !depSaving,
+            ) { showAddDeparture = true }
         }
 
         Text(
@@ -263,11 +276,20 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
             onDismiss = { showAddDeparture = false },
             onCreate = { setting ->
                 showAddDeparture = false
-                scope.launch {
-                    val r = deps.schedule.createDeparture(setting)
-                    when (r) {
-                        is CallResult.Ok -> { snackbar(ctx.getString(R.string.sched_departure_created)); reloadDepartures() }
-                        is CallResult.Err -> snackbar(ctx.getString(R.string.sched_create_failed, r.message))
+                if (!depLoading && !depSaving) {
+                    depSaving = true
+                    scope.launch {
+                        try {
+                            when (val r = deps.schedule.createDeparture(setting)) {
+                                is CallResult.Ok -> {
+                                    snackbar(ctx.getString(R.string.sched_departure_created))
+                                    reloadDepartures()
+                                }
+                                is CallResult.Err -> snackbar(ctx.getString(R.string.sched_create_failed, r.message))
+                            }
+                        } finally {
+                            depSaving = false
+                        }
                     }
                 }
             },
@@ -312,6 +334,7 @@ internal fun departureView(setting: BookingTravelSetting): DepartureView {
 @Composable
 private fun DepartureRow(
     setting: BookingTravelSetting,
+    enabled: Boolean,
     onToggle: (Boolean) -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -333,11 +356,10 @@ private fun DepartureRow(
                 color = Brand.muted, fontSize = 11.5.sp,
             )
         }
-        Switch(checked = v.enabled, onCheckedChange = onToggle, colors = brandSwitchColors(Brand.good))
-        Icon(
-            Icons.Filled.Delete, stringResource(R.string.sched_delete_cd), tint = Brand.faint,
-            modifier = Modifier.size(30.dp).clip(CircleShape).clickable(onClick = onDelete).padding(6.dp),
-        )
+        Switch(checked = v.enabled, onCheckedChange = onToggle, enabled = enabled, colors = brandSwitchColors(Brand.good))
+        IconButton(onClick = onDelete, enabled = enabled) {
+            Icon(Icons.Filled.Delete, stringResource(R.string.sched_delete_cd))
+        }
     }
 }
 
@@ -530,10 +552,9 @@ private fun newRecurringDeparture(
 /**
  * Ensure a setting read back from the car still satisfies the write-side validation before we
  * re-send it (edit/delete). Fills only MISSING required blocks (preserving any real per-seat/wheel
- * values the readback carried) and clamps `temporaryTime`/`btId`.
+ * values the readback carried) and supplies a departure time when one is missing.
  */
 private fun BookingTravelSetting.sanitizedForWrite(): BookingTravelSetting = copy(
-    btId = if (btId < 1) 1 else btId,
     // Recompute a REAL future anchor for a recurring plan so an edit/delete re-send isn't refused with
     // FCM 6074 "too close" the way a stale/placeholder temporaryTime is (see [nextDepartureAnchor]).
     temporaryTime = run {

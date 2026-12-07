@@ -1054,7 +1054,7 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
                 runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
                 // #36 diagnostic: if the car's readback shape changed and the strict model throws, surface
                 // WHY (the missing/changed field) instead of a bare failure on the schedule screen.
-                runCatching { client.api.getTravelPlans().data ?: emptyList() }
+                runCatching { client.api.getTravelPlans().data.orEmpty().filter { it.displaySts != 0 } }
                     .onFailure { com.openzeekr.app.util.Logx.w("schedule", "departures(): getTravelPlans parse FAILED: ${it.message}") }
                     .getOrThrow()
             }
@@ -1070,7 +1070,7 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
 
     /** Delete a departure schedule (command "stop"); [setting].btId picks the entry. */
     suspend fun deleteDeparture(setting: com.openzeekr.app.net.model.BookingTravelSetting): CallResult<Unit> =
-        sendTravel(CMD_DELETE, setting)
+        sendTravel(CMD_DELETE, setting.copy(sts = 0, displaySts = 0))
 
     /**
      * Async, vehicle-relayed op (same model as [setChargePlan]): the POST only QUEUES the command on the
@@ -1091,6 +1091,7 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
             guarded {
                 requireVin()
                 runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
+                if (command != CMD_CREATE) require(setting.btId > 0) { "Departure schedule has no valid ID" }
                 val resp = client.api.setTravelPlan(
                     com.openzeekr.app.net.model.SetTravelPlanRequest(command = command, serviceId = SERVICE_ID_TRAVEL, setting = setting),
                 )

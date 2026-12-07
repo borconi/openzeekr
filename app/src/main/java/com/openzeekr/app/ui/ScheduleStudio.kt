@@ -63,6 +63,7 @@ internal class StudioScheduleState(
     val keepCharging: Boolean,
     val chargeSaving: Boolean,
     val departuresLoading: Boolean,
+    val departuresSaving: Boolean,
     val departures: List<BookingTravelSetting>,
 )
 
@@ -118,10 +119,16 @@ internal fun StudioSchedule(s: StudioScheduleState, a: StudioScheduleActions, mo
                     modifier = Modifier.padding(vertical = 4.dp))
                 else -> s.departures.forEach { d ->
                     StudioDivider()
-                    StudioDeparture(departureView(d), onToggle = { on -> a.onToggleDeparture(d, on) }, onDelete = { a.onDeleteDeparture(d) })
+                    StudioDeparture(
+                        departureView(d), enabled = !s.departuresSaving,
+                        onToggle = { on -> a.onToggleDeparture(d, on) }, onDelete = { a.onDeleteDeparture(d) },
+                    )
                 }
             }
-            StudioButton(stringResource(R.string.sched_add_departure), Modifier.fillMaxWidth(), icon = Icons.Filled.Add, onClick = a.onAddDeparture)
+            StudioButton(
+                stringResource(R.string.sched_add_departure), Modifier.fillMaxWidth(), icon = Icons.Filled.Add,
+                enabled = !s.departuresLoading && !s.departuresSaving, onClick = a.onAddDeparture,
+            )
         }
 
         StudioNote(stringResource(R.string.sched_awake_note), icon = Icons.Filled.Info)
@@ -131,7 +138,7 @@ internal fun StudioSchedule(s: StudioScheduleState, a: StudioScheduleActions, mo
 /** One departure plan: name over the time, its switch, the days it repeats on, what it warms up, and delete. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StudioDeparture(v: DepartureView, onToggle: (Boolean) -> Unit, onDelete: () -> Unit) {
+private fun StudioDeparture(v: DepartureView, enabled: Boolean, onToggle: (Boolean) -> Unit, onDelete: () -> Unit) {
     val warmUp = listOfNotNull(
         stringResource(R.string.sched_cabin_preheat).takeIf { v.cabinPreheat },
         stringResource(R.string.sched_battery_preheat).takeIf { v.batteryPreheat },
@@ -140,14 +147,14 @@ private fun StudioDeparture(v: DepartureView, onToggle: (Boolean) -> Unit, onDel
         // The name, the time and the switch are one control: a screen reader hears one switch.
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp))
-                .toggleable(value = v.enabled, role = Role.Switch, onValueChange = onToggle),
+                .toggleable(value = v.enabled, enabled = enabled, role = Role.Switch, onValueChange = onToggle),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(Modifier.weight(1f)) {
                 Text(v.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Brand.muted)
                 DisplayFigure(v.time, if (v.enabled) Brand.text else Brand.muted, 30.sp, 18.sp, Modifier.fillMaxWidth())
             }
-            Switch(checked = v.enabled, onCheckedChange = null, colors = brandSwitchColors())
+            Switch(checked = v.enabled, onCheckedChange = null, enabled = enabled, colors = brandSwitchColors())
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -156,7 +163,7 @@ private fun StudioDeparture(v: DepartureView, onToggle: (Boolean) -> Unit, onDel
                 }
                 if (warmUp.isNotEmpty()) Text(warmUp, fontSize = 12.5.sp, color = Brand.muted)
             }
-            StudioIconButton(Icons.Filled.DeleteOutline, stringResource(R.string.sched_delete_cd), tint = Brand.crit, onClick = onDelete)
+            StudioIconButton(Icons.Filled.DeleteOutline, stringResource(R.string.sched_delete_cd), tint = Brand.crit, enabled = enabled, onClick = onDelete)
         }
     }
 }

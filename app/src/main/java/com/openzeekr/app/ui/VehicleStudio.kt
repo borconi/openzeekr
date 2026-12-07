@@ -114,7 +114,8 @@ internal class StudioHomeState(
     /** Range, already in the user's unit, or null when the car reports none. */
     val range: String?,
     val avgConsumption: String?,
-    val locked: Boolean,
+    val locked: Boolean?,
+    val statusLine: String,
     /** A lock or unlock command is on its way and has not come back yet. */
     val lockBusy: Boolean,
     val charging: Boolean,
@@ -126,7 +127,8 @@ internal class StudioHomeState(
     val chargeAmps: Int?,
     val chargeVolts: Int?,
     val portOpen: Boolean,
-    val chargeLimitPct: Int,
+    val chargeLimitPct: Float?,
+    val pendingChargeLimit: Int?,
     val driving: Boolean,
     val speed: Int?,
     val speedUnit: String,
@@ -175,7 +177,14 @@ internal fun StudioHome(s: StudioHomeState, a: StudioHomeActions) {
     val dot = stringResource(R.string.vehicle_join_dot)
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         StudioHeroCard(s, a.onChargeLimit)
-        SlideToLock(s.locked, s.lockBusy, a.onLockToggle)
+        Text(s.statusLine, color = Brand.muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp))
+        if (s.locked != null) {
+            SlideToLock(s.locked, s.lockBusy, a.onLockToggle)
+        } else {
+            StudioCard {
+                Text(stringResource(R.string.vehicle_lock_state_unknown), color = Brand.muted, fontSize = 14.sp)
+            }
+        }
 
         // Large tiles: one per control that opens a page or acts on the car. Built as a list and laid out two
         // to a row, so a control a car does not have simply drops out and an odd one takes the full width.
@@ -202,9 +211,11 @@ internal fun StudioHome(s: StudioHomeState, a: StudioHomeActions) {
                     title = stringResource(R.string.vehicle_charging),
                     subtitle = when {
                         s.charging -> listOfNotNull(power, countdown?.let { stringResource(R.string.vehicle_time_to_full, it) })
-                            .joinToString(dot).ifEmpty { stringResource(R.string.vehicle_charge_limit_short, s.chargeLimitPct) }
-                        else -> stringResource(
-                            if (s.portOpen) R.string.vehicle_charge_sub_port_open else R.string.vehicle_charge_sub_port_closed, s.chargeLimitPct)
+                            .joinToString(dot).ifEmpty { chargeLimitLabel(s.chargeLimitPct) }
+                        else -> listOfNotNull(
+                            chargeLimitLabel(s.chargeLimitPct),
+                            stringResource(R.string.vehicle_charge_port).takeIf { s.portOpen },
+                        ).joinToString(dot)
                     },
                     status = stringResource(when {
                         s.charging -> R.string.vehicle_charging
@@ -322,7 +333,7 @@ private fun StudioHeroCard(s: StudioHomeState, onChargeLimit: (Int) -> Unit) {
 
         // State of charge. The handle on the bar is the charge limit: drag it to change the limit.
         ChargeLimitBar(s.soc, s.chargeLimitPct, s.charging, Modifier.padding(horizontal = 14.dp).padding(top = 6.dp),
-            onPreview = { previewLimit = it }, onLimit = onChargeLimit)
+            enabled = s.pendingChargeLimit == null, onPreview = { previewLimit = it }, onLimit = onChargeLimit)
 
         Box(Modifier.fillMaxWidth()) {
             when {
@@ -360,7 +371,9 @@ private fun StudioHeroCard(s: StudioHomeState, onChargeLimit: (Int) -> Unit) {
             })
             Text(plug + dot, fontSize = 12.5.sp, color = Brand.muted, maxLines = 1)
             // Follows the handle while it is dragged.
-            Text(stringResource(R.string.vehicle_charge_limit_short, previewLimit ?: s.chargeLimitPct), fontSize = 12.5.sp, maxLines = 1,
+            val limitLabel = s.pendingChargeLimit?.let { stringResource(R.string.vehicle_charge_limit_pending, it) }
+                ?: chargeLimitLabel(previewLimit?.toFloat() ?: s.chargeLimitPct)
+            Text(limitLabel, fontSize = 12.5.sp, maxLines = 1,
                 color = if (previewLimit != null) Brand.accent else Brand.muted,
                 fontWeight = if (previewLimit != null) FontWeight.SemiBold else FontWeight.Normal)
         }
@@ -373,7 +386,7 @@ private fun StudioHeroCard(s: StudioHomeState, onChargeLimit: (Int) -> Unit) {
  */
 @Composable
 internal fun ChargingStrip(
-    powerKw: Double?, phaseCount: Int?, chargeAmps: Int?, chargeVolts: Int?, timeToFullMin: Int?, limitPct: Int,
+    powerKw: Double?, phaseCount: Int?, chargeAmps: Int?, chargeVolts: Int?, timeToFullMin: Int?, limitPct: Float?,
     modifier: Modifier = Modifier,
 ) {
     val power = powerKw?.takeIf { it > 0.0 }?.let { stringResource(R.string.vehicle_charge_power_kw, fmt1(it)) }
@@ -384,7 +397,7 @@ internal fun ChargingStrip(
     val powerLabel = stringResource(R.string.vehicle_charge_stat_power)
     val currentLabel = stringResource(R.string.vehicle_charge_stat_current)
     val leftLabel = stringResource(R.string.vehicle_charge_stat_full_in)
-    val limit = stringResource(R.string.vehicle_charge_limit_short, limitPct)
+    val limit = limitPct?.let { chargeLimitLabel(it) }
     val cells = buildList<Triple<String, String, String?>> {
         if (power != null) add(Triple(powerLabel, power, phases))
         if (amps != null || volts != null) add(Triple(currentLabel, amps ?: volts!!, volts.takeIf { amps != null }))
@@ -412,6 +425,10 @@ internal fun ChargingStrip(
     }
 }
 
+@Composable
+private fun chargeLimitLabel(percent: Float?): String =
+    stringResource(R.string.vehicle_charge_limit_reported, chargeLimitValue(percent))
+
 /** Lowest charge limit the car accepts, and the step the handle snaps to. */
 private const val LIMIT_MIN = 50
 private const val LIMIT_STEP = 5
@@ -423,14 +440,11 @@ private const val LIMIT_STEP = 5
  */
 @Composable
 internal fun ChargeLimitBar(
-    soc: Float?, limitPct: Int, charging: Boolean, modifier: Modifier = Modifier,
-    onPreview: (Int?) -> Unit = {}, onLimit: (Int) -> Unit,
+    soc: Float?, limitPct: Float?, charging: Boolean, modifier: Modifier = Modifier,
+    enabled: Boolean = true, onPreview: (Int?) -> Unit = {}, onLimit: (Int) -> Unit,
 ) {
     var dragPct by remember { mutableStateOf<Int?>(null) }
-    // The value just dropped, shown until the stored limit catches up, so the handle never jumps back.
-    var dropped by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(limitPct) { dropped = null }
-    val shown = (dragPct ?: dropped ?: limitPct).coerceIn(0, 100)
+    val shown = dragPct?.toFloat() ?: limitPct
     val current by rememberUpdatedState(limitPct)
     val preview by rememberUpdatedState(onPreview)
     val commit by rememberUpdatedState(onLimit)
@@ -449,7 +463,7 @@ internal fun ChargeLimitBar(
         return ((f * 100f / LIMIT_STEP).roundToInt() * LIMIT_STEP).coerceIn(LIMIT_MIN, 100)
     }
     val label = stringResource(R.string.vehicle_charge_limit_target)
-    val valueText = stringResource(R.string.vehicle_pct, shown.toString())
+    val valueText = chargeLimitValue(shown)
     val fill = if (charging) Brand.neon else Brand.text
     val track = if (Brand.isDark) Brand.line else Brand.surface
     val handle = Brand.accent
@@ -462,25 +476,31 @@ internal fun ChargeLimitBar(
             .semantics {
                 contentDescription = label
                 stateDescription = valueText
-                progressBarRangeInfo = ProgressBarRangeInfo(shown.toFloat(), LIMIT_MIN.toFloat()..100f, (100 - LIMIT_MIN) / LIMIT_STEP - 1)
-                setProgress { v ->
+                if (shown != null) {
+                    progressBarRangeInfo = ProgressBarRangeInfo(shown, 0f..100f)
+                }
+                if (enabled) setProgress { v ->
                     val p = ((v / LIMIT_STEP).roundToInt() * LIMIT_STEP).coerceIn(LIMIT_MIN, 100)
-                    dropped = p; commit(p)
+                    commit(p)
                     true
                 }
             }
-            .pointerInput(rtl) {
+            .pointerInput(rtl, enabled) {
+                if (!enabled) return@pointerInput
                 var active = false
                 detectHorizontalDragGestures(
                     onDragStart = { at ->
-                        active = kotlin.math.abs(at.x - xOf(current.toFloat())) <= 36.dp.toPx()
-                        if (active) { dragPct = current; preview(current) }
+                        val confirmed = current
+                        active = confirmed == null || kotlin.math.abs(at.x - xOf(confirmed)) <= 36.dp.toPx()
+                        if (active) {
+                            val target = confirmed?.let { pctAt(xOf(it)) } ?: pctAt(at.x)
+                            dragPct = target
+                            preview(target)
+                        }
                     },
                     onDragEnd = {
                         val p = dragPct
-                        // Every drop sends, also on the value already shown: the app's remembered limit can
-                        // differ from the car's (first run, or a command that failed), and this is how to re-send it.
-                        if (active && p != null) { dropped = p; commit(p) }
+                        if (active && p != null) commit(p)
                         active = false; dragPct = null; preview(null)
                     },
                     onDragCancel = { active = false; dragPct = null; preview(null) },
@@ -503,17 +523,19 @@ internal fun ChargeLimitBar(
             // The handle: a pill standing across the bar, a little larger while it is held.
             val hw = (if (dragging) 16.dp else 12.dp).toPx()
             val hh = (if (dragging) 30.dp else 24.dp).toPx()
-            val cx = xOf(shown.toFloat())
-            val edge = 2.5.dp.toPx()
-            drawRoundRect(handleEdge, topLeft = Offset(cx - hw / 2 - edge, (size.height - hh) / 2 - edge),
-                size = Size(hw + 2 * edge, hh + 2 * edge), cornerRadius = CornerRadius((hw + 2 * edge) / 2))
-            drawRoundRect(handle, topLeft = Offset(cx - hw / 2, (size.height - hh) / 2), size = Size(hw, hh), cornerRadius = CornerRadius(hw / 2))
+            if (shown != null) {
+                val cx = xOf(shown)
+                val edge = 2.5.dp.toPx()
+                drawRoundRect(handleEdge, topLeft = Offset(cx - hw / 2 - edge, (size.height - hh) / 2 - edge),
+                    size = Size(hw + 2 * edge, hh + 2 * edge), cornerRadius = CornerRadius((hw + 2 * edge) / 2))
+                drawRoundRect(handle, topLeft = Offset(cx - hw / 2, (size.height - hh) / 2), size = Size(hw, hh), cornerRadius = CornerRadius(hw / 2))
+            }
         }
-        if (dragging) {
+        if (dragging && shown != null) {
             // The value rides above the handle while it is held.
             val bubble = with(density) { 52.dp.toPx() }
             Box(
-                Modifier.offset { IntOffset((xOf(shown.toFloat()) - bubble / 2).roundToInt().coerceIn(0, (widthPx - bubble.toInt()).coerceAtLeast(0)), (-26).dp.roundToPx()) }
+                Modifier.offset { IntOffset((xOf(shown) - bubble / 2).roundToInt().coerceIn(0, (widthPx - bubble.toInt()).coerceAtLeast(0)), (-26).dp.roundToPx()) }
                     .size(width = 52.dp, height = 26.dp).clip(RoundedCornerShape(13.dp)).background(Brand.accent),
                 contentAlignment = Alignment.Center,
             ) { Text(valueText, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Brand.onAccent, maxLines = 1) }

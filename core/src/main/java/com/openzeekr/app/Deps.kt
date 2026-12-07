@@ -103,7 +103,7 @@ class Deps(context: Context) {
     /** Car-side schedules: off-peak charging windows + departure/booking-travel preconditioning. */
     val schedule = com.openzeekr.app.remote.ScheduleRepository(config, apiClient)
     /** Live vehicle status (foreground poll, no push) — observed by the UI. */
-    val vehicleState = VehicleStatusHolder(control, appScope)
+    val vehicleState = VehicleStatusHolder(control, appScope, config)
     /** Per-VIN supported functions — drives which controls the UI shows. */
     val capabilities = CapabilityHolder(control, appScope)
 

@@ -3,6 +3,7 @@ package com.openzeekr.app.remote
 import android.util.Base64
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.net.ApiClient
+import com.openzeekr.app.net.VehicleRequest
 import com.openzeekr.app.net.model.LoginRequest
 import com.openzeekr.app.net.model.RemoteControlResponse
 import com.openzeekr.app.net.model.SentryLiveTokenReq
@@ -110,11 +111,16 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
 
     /** Fire a catalog command. Physical-actuation ids (RDU_2/RDL_2/RDO/RDC) route through
      *  the ecarx device-api transport (System B); everything else through /ms-remote-control. */
-    suspend fun send(cmd: Command, extraParams: List<ServiceParameter> = emptyList()): CallResult<RemoteControlResponse> =
+    suspend fun send(
+        cmd: Command,
+        extraParams: List<ServiceParameter> = emptyList(),
+        vehicle: VehicleRequest? = null,
+    ): CallResult<RemoteControlResponse> =
         withContext(Dispatchers.IO) {
             guarded {
                 val cfg = store.current()
                 require(cfg.vin.isNotBlank()) { "VIN not configured" }
+                require(vehicle == null || vehicle.vin == cfg.vin) { "Selected vehicle changed" }
                 // The vehicle only executes remote commands for the account's ONLINE
                 // device. Stock heartbeats app/hb continuously; refresh our online
                 // status right before the command so the TSP doesn't reject execution
@@ -131,7 +137,7 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
                     // Charging (limit / start / stop) is its OWN service — ms-charge-manage, NOT
                     // ms-remote-control. Same body shape; different path. Routing RCS through
                     // ms-remote-control was the "charge setting returns error". (Captured 2026-09-16.)
-                    val resp = client.api.sendChargeControl(cmd.toRequest(extraParams = extraParams))
+                    val resp = client.api.sendChargeControl(cmd.toRequest(extraParams = extraParams), vehicle)
                     resp.data ?: error(resp.message ?: "charge command failed (code=${resp.code})")
                 } else if (cmd.usesSystemB) {
                     // Flat body, PUT /remote-control/vehicle/telematics/{vin}, ecarx success sentinel.
@@ -168,18 +174,25 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
         guarded { client.api.trafficReport().data ?: error("no data-usage data") }
     }
 
+    suspend fun chargeLimit(vin: String): CallResult<Int> = withContext(Dispatchers.IO) {
+        guarded {
+            require(vin.isNotBlank() && store.current().vin == vin) { "Selected vehicle changed" }
+            val response = client.api.chargeLimit(VehicleRequest(vin))
+            parseChargeLimitTenths(response.data) ?: error(response.message ?: "Charge limit unavailable")
+        }
+    }
+
     /**
      * Fetch the real vehicle status tree (lock/doors/SOC/range/climate/odometer/…).
      * A plain GET already returns real data; we heartbeat first (as with [send]) so
      * the cloud has us marked ONLINE and returns a fresh snapshot. VIN rides in the
      * X-VIN header; the query params (latest=false, target=new) mirror the stock app.
      */
-    suspend fun status(): CallResult<VehicleStatusBean> = withContext(Dispatchers.IO) {
+    suspend fun status(vin: String = store.current().vin): CallResult<VehicleStatusBean> = withContext(Dispatchers.IO) {
         guarded {
-            val cfg = store.current()
-            require(cfg.vin.isNotBlank()) { "VIN not configured" }
+            require(vin.isNotBlank() && store.current().vin == vin) { "Selected vehicle changed" }
             runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
-            val resp = client.api.vehicleStatus()
+            val resp = client.api.vehicleStatus(vehicle = VehicleRequest(vin))
             val obj = resp.data ?: error(resp.message ?: "status failed (code=${resp.code})")
             // PII-safe: log only the key STRUCTURE (names, never values like VIN/GPS/SOC) so an
             // unexpected shape can be diagnosed. The schema is static across polls, so log it only

@@ -19,7 +19,11 @@ import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
 import retrofit2.http.QueryMap
+import retrofit2.http.Tag
 import retrofit2.http.Url
+
+/** Associates requests with the vehicle selected when the operation started. */
+data class VehicleRequest(val vin: String)
 
 /**
  * The remote (cloud) API surface, reconstructed from the ECARX/Geely TSP
@@ -47,7 +51,12 @@ interface TspApi {
     @POST("ms-charge-manage/api/v1.0/charge/control")
     suspend fun sendChargeControl(
         @Body body: RemoteControlRequest,
+        @Tag vehicle: VehicleRequest? = null,
     ): BaseResponse<RemoteControlResponse>
+
+    // The official app uses this setpoint (in tenths of a percent) on its charging screen.
+    @GET("ms-charge-manage/api/v1.0/charge/getLatestSoc")
+    suspend fun chargeLimit(@Tag vehicle: VehicleRequest): BaseResponse<JsonObject>
 
     // ---- scheduled charging: V1 "charging plan" (single daily window per timerId) ----
     // The V2 "booking charge" plane 400s on this EU car (getBookingCharge -> 000002
@@ -86,6 +95,7 @@ interface TspApi {
     suspend fun vehicleStatus(
         @Query("latest") latest: String = "false",
         @Query("target") target: String = "new",
+        @Tag vehicle: VehicleRequest? = null,
     ): BaseResponse<JsonObject>
 
     // ---- ecarx "device-api" control (System B) — physical actuation (RDU_2/RDL_2/RDO/RDC) ----

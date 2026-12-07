@@ -289,6 +289,15 @@
     <string name="vehicle_label_vent">Vent</string>
     <string name="vehicle_label_windows">Windows</string>
     <string name="vehicle_status_venting">Venting</string>
+    <string name="vehicle_status_unknown">Unknown</string>
+    <string name="vehicle_lock_state_unknown">Lock state unknown</string>
+    <string name="vehicle_status_reported_at">Vehicle updated %1$s</string>
+    <string name="vehicle_status_checked_at">Last checked %1$s</string>
+    <string name="vehicle_status_no_report">Waiting for vehicle status</string>
+    <string name="vehicle_status_refresh_failed">Refresh failed · %1$s</string>
+    <string name="vehicle_charge_limit_reported">Limit %1$s</string>
+    <string name="vehicle_charge_limit_pending">Confirming %1$d%%…</string>
+    <string name="vehicle_charge_limit_confirmed">Charge limit confirmed</string>
     <string name="vehicle_status_locked">Locked</string>
     <string name="vehicle_status_unlocked">Unlocked</string>
     <string name="vehicle_status_plugged_in">Plugged in</string>

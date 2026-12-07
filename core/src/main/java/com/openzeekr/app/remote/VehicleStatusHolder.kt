@@ -1,58 +1,106 @@
 package com.openzeekr.app.remote
 
+import com.openzeekr.app.config.ConfigStore
+import com.openzeekr.app.net.VehicleRequest
+import com.openzeekr.app.net.model.ServiceParameter
 import com.openzeekr.app.net.model.VehicleStatusBean
+import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
-/**
- * Live vehicle status. There is NO server push (see live-status-polling notes), so the
- * stock app polls: heartbeat + re-fetch. We mirror that with a foreground poll loop and
- * expose the latest [VehicleStatusBean] as a [StateFlow] every screen can observe — so
- * the UI updates on its own instead of a one-shot fetch. Started/stopped by [App] on
- * foreground/background.
- */
+data class VehicleSnapshot(
+    val vin: String,
+    val status: VehicleStatusBean? = null,
+    val checkedAt: Long? = null,
+    val error: String? = null,
+) {
+    val locked: Boolean? get() = when (status?.additionalVehicleStatus?.drivingSafetyStatus?.centralLockingStatus) {
+        "1" -> true
+        "0" -> false
+        else -> null
+    }
+}
+
+data class ChargeLimitReading(val vin: String, val tenths: Int? = null, val pendingPercent: Int? = null)
+
+internal fun parseChargeLimitTenths(data: JsonObject?): Int? =
+    (data?.get("soc") as? JsonPrimitive)?.contentOrNull?.trim()?.toIntOrNull()?.takeIf { it in 1..1000 }
+
+/** Foreground vehicle status and charge-limit read-back, scoped to the selected VIN. */
 class VehicleStatusHolder(
     private val control: RemoteControlRepository,
     private val scope: CoroutineScope,
+    private val store: ConfigStore,
 ) {
-    private val _state = MutableStateFlow<VehicleStatusBean?>(null)
-    val state: StateFlow<VehicleStatusBean?> = _state.asStateFlow()
+    private val selectedVin = store.config.map { it.vin }.distinctUntilChanged()
+    private val _snapshot = MutableStateFlow<VehicleSnapshot?>(null)
+    val snapshot = _snapshot.asStateFlow()
+    val state: StateFlow<VehicleStatusBean?> = combine(selectedVin, snapshot) { vin, value ->
+        value?.takeIf { it.vin == vin }?.status
+    }.stateIn(scope, SharingStarted.Eagerly, null)
 
-    @Volatile var lastError: String? = null; private set
+    private val _chargeLimit = MutableStateFlow<ChargeLimitReading?>(null)
+    val chargeLimit = _chargeLimit.asStateFlow()
+    private val statusMutex = Mutex()
+    private val chargeMutex = Mutex()
+    private val commandMutex = Mutex()
     private var job: Job? = null
     private var burstJob: Job? = null
-
-    // Last-seen lock/trunk states, so we log only the TRANSITIONS (not every poll). This makes every
-    // lock/unlock + trunk open/close visible + timestamped in the log regardless of what caused it
-    // (phone command, cloud backstop, or the car's own auto-lock), which is what you watch to work out
-    // the auto-lock logic. Tagged "lock" so it rides the BLE logging switch, next to the carprox traces.
     private var prevLock: String? = null
     private var prevTrunk: String? = null
 
-    /** Begin foreground polling (idempotent). control.status() heartbeats first. The cadence is
-     *  adaptive: while the car is being DRIVEN we poll fast (~5 s, the QRVS tier) so the hero speed
-     *  updates near-live; parked/idle we fall back to the slow 20 s tier. */
+    /** Poll faster while driving. A vehicle switch starts a fresh loop immediately. */
     fun start() {
         if (job?.isActive == true) return
         job = scope.launch {
-            while (isActive) {
-                refresh()
-                delay(nextPollMs())
+            selectedVin.collectLatest { vin ->
+                if (vin.isBlank()) return@collectLatest
+                coroutineScope {
+                    launch {
+                        while (isActive) {
+                            refresh(vin)
+                            delay(nextPollMs(vin))
+                        }
+                    }
+                    launch { pollChargeLimit(vin) }
+                }
             }
         }
     }
 
-    /** Poll interval for the NEXT cycle, decided from the status we just read: fast while driving, slow
-     *  when idle. (A `null`/blank status keeps the slow default.) engineStatus "engine-off" = parked;
-     *  a road speed > 0 means it's moving. */
-    private fun nextPollMs(): Long {
-        val basic = _state.value?.basicVehicleStatus ?: return POLL_MS
+    private suspend fun pollChargeLimit(vin: String) {
+        // An external limit change can take a few seconds to reach the readback service.
+        refreshChargeLimit(vin)
+        for (gap in LIMIT_STARTUP_DELAYS) {
+            delay(gap)
+            refreshChargeLimit(vin)
+        }
+        while (isSelected(vin)) {
+            delay(POLL_MS)
+            refreshChargeLimit(vin)
+        }
+    }
+
+    private fun nextPollMs(vin: String): Long {
+        val basic = _snapshot.value?.takeIf { it.vin == vin }?.status?.basicVehicleStatus ?: return POLL_MS
         val engineOn = basic.engineStatus?.let { it.isNotBlank() && !it.equals("engine-off", ignoreCase = true) } ?: false
         val moving = (basic.speed ?: 0) > 0
         return if (engineOn || moving) POLL_DRIVING_MS else POLL_MS
@@ -60,61 +108,112 @@ class VehicleStatusHolder(
 
     fun stop() { job?.cancel(); job = null; burstJob?.cancel(); burstJob = null }
 
-    suspend fun refresh() {
-        when (val r = control.status()) {
-            is CallResult.Ok -> { logStateTransitions(r.value); _state.value = r.value; lastError = null }
-            is CallResult.Err -> lastError = r.message
+    suspend fun refresh(vin: String = store.current().vin) = statusMutex.withLock {
+        if (!isSelected(vin)) return@withLock
+        val result = control.status(vin)
+        if (!isSelected(vin)) return@withLock
+        val previous = _snapshot.value?.takeIf { it.vin == vin }
+        when (result) {
+            is CallResult.Ok -> {
+                if (previous?.status == null) {
+                    prevLock = null
+                    prevTrunk = null
+                }
+                logStateTransitions(result.value)
+                _snapshot.value = VehicleSnapshot(vin, result.value, System.currentTimeMillis())
+            }
+            is CallResult.Err -> _snapshot.value = (previous ?: VehicleSnapshot(vin)).copy(error = result.message)
         }
     }
 
-    /** Log lock/trunk state changes (never values that identify the car). centralLockingStatus:
-     *  "1"=locked / "0"=unlocked; trunkOpenStatus: "0"=closed / non-zero=open. */
+    suspend fun refreshChargeLimit(vin: String) {
+        if (!chargeMutex.tryLock()) return
+        try {
+            if (!isSelected(vin) || _chargeLimit.value?.pendingPercent != null) return
+            readChargeLimit(vin)
+        } finally {
+            chargeMutex.unlock()
+        }
+    }
+
+    private suspend fun readChargeLimit(vin: String): Int? {
+        val result = control.chargeLimit(vin)
+        if (!isSelected(vin) || result !is CallResult.Ok) return null
+        val previous = _chargeLimit.value?.takeIf { it.vin == vin } ?: ChargeLimitReading(vin)
+        _chargeLimit.value = previous.copy(tenths = result.value)
+        return result.value
+    }
+
+    suspend fun setChargeLimit(vin: String, percent: Int): CallResult<Unit> {
+        if (percent !in 50..100) return CallResult.Err("Charge limit must be between 50% and 100%")
+        if (!commandMutex.tryLock()) return CallResult.Err("A charge-limit change is already pending")
+        try {
+            if (!isSelected(vin)) return CallResult.Err("Selected vehicle changed")
+            val previous = _chargeLimit.value?.takeIf { it.vin == vin } ?: ChargeLimitReading(vin)
+            val target = percent * 10
+            _chargeLimit.value = previous.copy(pendingPercent = percent)
+            return chargeMutex.withLock {
+                if (!isSelected(vin)) return@withLock CallResult.Err("Selected vehicle changed")
+                val result = control.send(
+                    Command.SET_CHARGE_SOC,
+                    listOf(ServiceParameter("soc", target.toString())),
+                    VehicleRequest(vin),
+                )
+                if (result is CallResult.Err) return@withLock result
+                for (gap in POST_CMD_DELAYS) {
+                    delay(gap)
+                    if (!isSelected(vin)) return@withLock CallResult.Err("Selected vehicle changed")
+                    if (readChargeLimit(vin) == target) return@withLock CallResult.Ok(Unit)
+                }
+                CallResult.Err("The vehicle service hasn’t confirmed the new charge limit yet")
+            }
+        } finally {
+            val value = _chargeLimit.value
+            if (value?.vin == vin) _chargeLimit.value = value.copy(pendingPercent = null)
+            commandMutex.unlock()
+        }
+    }
+
+    private fun isSelected(vin: String) = vin.isNotBlank() && store.current().vin == vin
+
+    /** Log lock and trunk changes, without any vehicle identifiers. */
     private fun logStateTransitions(s: VehicleStatusBean) {
         val safety = s.additionalVehicleStatus?.drivingSafetyStatus
-        safety?.centralLockingStatus?.let { lock ->
+        safety?.centralLockingStatus?.takeIf { it == "0" || it == "1" }?.let { lock ->
             if (prevLock != null && lock != prevLock) {
                 val word = if (lock == "1") "LOCKED" else "UNLOCKED"
-                com.openzeekr.app.util.Logx.d("lock", "central lock -> $word (was ${if (prevLock == "1") "locked" else "unlocked"})")
+                Logx.d("lock", "central lock -> $word (was ${if (prevLock == "1") "locked" else "unlocked"})")
             }
             prevLock = lock
         }
         safety?.trunkOpenStatus?.let { trunk ->
             if (prevTrunk != null && trunk != prevTrunk) {
                 val word = if (trunk == "0") "CLOSED" else "OPEN"
-                com.openzeekr.app.util.Logx.d("lock", "trunk -> $word")
+                Logx.d("lock", "trunk -> $word")
             }
             prevTrunk = trunk
         }
     }
 
-    /**
-     * Fire a short burst of spaced [refresh]es AFTER a control command succeeds. The car applies
-     * commands ASYNCHRONOUSLY — the cloud returns a sessionId immediately, but the vehicle status
-     * Ts only advances a moment later — so a single immediate refresh reads stale data (the tile
-     * would still show the pre-command state until the next 20 s routine poll). Polling at ~1.5 s /
-     * 4 s / 8 s catches the change once the car reflects it. Deduped: a newer command cancels and
-     * replaces any in-flight burst, so rapid in-modal tweaks (e.g. climate seat steps) collapse to
-     * one burst instead of stacking. Reuses the existing [refresh]/poll path — no second poller.
-     */
+    /** Retry after a command as the vehicle may report the new state after the cloud accepts it. */
     fun refreshAfterCommand() {
         burstJob?.cancel()
+        val vin = store.current().vin
         burstJob = scope.launch {
             for (gap in POST_CMD_DELAYS) {
                 delay(gap)
-                if (!isActive) return@launch
-                refresh()
+                if (!isActive || !isSelected(vin)) return@launch
+                refresh(vin)
             }
         }
     }
 
     private companion object {
-        /** RVS cadence — the stock app's slower status tier (parked / idle). */
         const val POLL_MS = 20_000L
-        /** QRVS cadence — the fast tier, used while the car is being driven so the hero speed tracks. */
         const val POLL_DRIVING_MS = 5_000L
-        /** Inter-refresh gaps for the post-command burst (ms). Cumulative → refreshes land at
-         *  ~1.5 s, ~4 s and ~8 s after the command, spanning the window the car typically needs to
-         *  apply a cloud command and advance its status Ts. */
+        // Retry gaps give reads at about 2, 5, and 10 seconds.
+        val LIMIT_STARTUP_DELAYS = longArrayOf(2_000L, 3_000L, 5_000L)
+        // Cumulative reads at 1.5, 4, and 8 seconds.
         val POST_CMD_DELAYS = longArrayOf(1_500L, 2_500L, 4_000L)
     }
 }

@@ -115,17 +115,18 @@ class PhoneKeySyncService : WearableListenerService() {
     }
 
     private fun buildSnapshot(deps: com.openzeekr.app.Deps): WearVehicleSnapshot {
-        val bean = deps.vehicleState.state.value
-        val ev = bean?.additionalVehicleStatus?.electricVehicleStatus
         val cfg = deps.config.current()
+        val snapshot = deps.vehicleState.snapshot.value?.takeIf { it.vin == cfg.vin }
+        val bean = snapshot?.status
+        val ev = bean?.additionalVehicleStatus?.electricVehicleStatus
         // Match the phone VehicleScreen exactly: SOC is stateOfCharge (chargeLevel is blank on this
         // car); range is EV-only distance, falling back to the basic range.
         val socStr = ev?.stateOfCharge?.takeIf { it.isNotBlank() } ?: ev?.chargeLevel
         val rangeStr = ev?.distanceToEmptyOnBatteryOnly?.takeIf { it.isNotBlank() && it != "0" }
             ?: bean?.basicVehicleStatus?.distanceToEmpty
         return WearVehicleSnapshot(
-            cloudOnline = bean != null && deps.vehicleState.lastError == null,
-            locked = bean?.additionalVehicleStatus?.drivingSafetyStatus?.centralLockingStatus?.let { it == "1" },
+            cloudOnline = bean != null && snapshot.error == null,
+            locked = snapshot?.locked,
             soc = socStr?.toFloatOrNull()?.toInt(),
             rangeKm = rangeStr?.toDoubleOrNull()?.toInt(),
             charging = ev?.chargingActive ?: false,
@@ -134,8 +135,8 @@ class PhoneKeySyncService : WearableListenerService() {
             chargeKw = ev?.chargePowerW?.let { it / 1000.0 },
             acOn = bean?.additionalVehicleStatus?.climateStatus?.acOn ?: false,
             insideTempC = bean?.additionalVehicleStatus?.climateStatus?.interiorTemp?.toDoubleOrNull(),
-            updatedAt = System.currentTimeMillis(),
-            chargeLimit = cfg.chargeLimitPct,
+            updatedAt = bean?.updateTime?.takeIf { it > 0 } ?: snapshot?.checkedAt ?: 0L,
+            chargeLimit = deps.vehicleState.chargeLimit.value?.takeIf { it.vin == cfg.vin }?.tenths?.div(10),
             minutesToFull = ev?.timeToFullyCharged?.takeIf { it > 0 && ev.chargingActive },
             distanceUnit = cfg.distanceUnit,
             carName = cfg.carNickname.takeIf { it.isNotBlank() },

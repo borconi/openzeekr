@@ -123,11 +123,28 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     val bleState by deps.ble.state.collectAsState()
     val bleReady = bleState == DkBleManager.State.SESSION_READY
 
-    val status by deps.vehicleState.state.collectAsState()
     val cfg by deps.config.config.collectAsState()
+    val statusReading by deps.vehicleState.snapshot.collectAsState()
+    val snapshot = statusReading?.takeIf { it.vin == cfg.vin }
+    val status = snapshot?.status
+    val limitReading by deps.vehicleState.chargeLimit.collectAsState()
+    val chargeLimit = limitReading?.takeIf { it.vin == cfg.vin }
+    val chargeLimitPct = chargeLimit?.tenths?.div(10f)
+    val pendingChargeLimit = chargeLimit?.pendingPercent
+    var chargeLimitError by remember(cfg.vin) { mutableStateOf<String?>(null) }
     val caps by deps.capabilities.state.collectAsState()
-    var info by remember { mutableStateOf<VehicleInfo?>(null) }
-    var traffic by remember { mutableStateOf<com.openzeekr.app.net.model.TrafficReport?>(null) }
+    var info by remember(cfg.vin) { mutableStateOf<VehicleInfo?>(null) }
+    var traffic by remember(cfg.vin) { mutableStateOf<com.openzeekr.app.net.model.TrafficReport?>(null) }
+    val checkedAt = snapshot?.checkedAt
+    val reportTime = status?.updateTime?.takeIf { checkedAt != null && it in 1_000_000_000_000L..(checkedAt + 60_000L) }
+    val freshness = when {
+        reportTime != null -> stringResource(R.string.vehicle_status_reported_at, formatStatusTime(ctx, reportTime))
+        checkedAt != null -> stringResource(R.string.vehicle_status_checked_at, formatStatusTime(ctx, checkedAt))
+        else -> stringResource(R.string.vehicle_status_no_report)
+    }
+    val statusLine = if (snapshot?.error != null) {
+        stringResource(R.string.vehicle_status_refresh_failed, freshness)
+    } else freshness
     // Keyed on the ACTIVE vin so switching cars re-fetches identity (hero card model/colour),
     // status, capabilities and traffic for the newly-selected car — not just once at first load.
     LaunchedEffect(cfg.vin) {
@@ -189,7 +206,13 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     val windowLabel = when { windowsVenting -> stringResource(R.string.vehicle_label_vent); windowsOpen -> stringResource(R.string.vehicle_label_open); else -> stringResource(R.string.vehicle_label_windows) }
     val windowTint = if (windowsVenting) Brand.accent else Brand.energy
 
-    val locked = safety?.centralLockingStatus?.let { it == "1" } ?: true
+    val locked = snapshot?.locked
+    val lockLabel = stringResource(when (locked) {
+        true -> R.string.vehicle_status_locked
+        false -> R.string.vehicle_status_unlocked
+        null -> R.string.vehicle_status_unknown
+    })
+    val lockTint = when (locked) { true -> Brand.good; false -> Brand.energy; null -> Brand.muted }
     val charging = elec?.chargingActive == true
     val plugged = elec?.pluggedIn == true
     val socStr = elec?.stateOfCharge?.takeIf { it.isNotBlank() } ?: elec?.chargeLevel
@@ -201,7 +224,26 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     // open -> highlighted "Open" (energy), closed -> idle "Trunk".
     val trunkOpen = safety?.trunkOpenStatus?.let { it.isNotBlank() && it != "0" } ?: false
 
-    var showCharge by remember { mutableStateOf(false) }
+    var showCharge by remember(cfg.vin) { mutableStateOf(false) }
+    LaunchedEffect(cfg.vin, showCharge) {
+        if (showCharge) deps.vehicleState.refreshChargeLimit(cfg.vin)
+    }
+    fun setChargeLimit(percent: Int) {
+        if (pendingChargeLimit != null) return
+        val vin = cfg.vin
+        chargeLimitError = null
+        scope.launch {
+            val result = deps.vehicleState.setChargeLimit(vin, percent)
+            if (deps.config.current().vin != vin) return@launch
+            when (result) {
+                is CallResult.Ok -> snackbar(ctx.getString(R.string.vehicle_charge_limit_confirmed))
+                is CallResult.Err -> {
+                    chargeLimitError = result.message
+                    if (!showCharge) snackbar(result.message)
+                }
+            }
+        }
+    }
     var showClimate by remember { mutableStateOf(false) }
     var showWindows by remember { mutableStateOf(false) }
     var showFridge by remember { mutableStateOf(false) }
@@ -238,7 +280,7 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
         }
     }
     // True from the moment a lock / unlock goes out until its result is back (the Studio slider waits on it).
-    var lockBusy by remember { mutableStateOf(false) }
+    var lockBusy by remember(cfg.vin) { mutableStateOf(false) }
     // BLE-first (confirmed) then cloud fallback, via the shared dispatcher.
     fun door(lockIt: Boolean) {
         val n = if (lockIt) ctx.getString(R.string.vehicle_lock) else ctx.getString(R.string.vehicle_unlock)
@@ -304,11 +346,13 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
                     soc = soc,
                     range = rangeStr?.let { s -> s.toDoubleOrNull()?.let { Units.distance(it, cfg.distanceUnit) } ?: ctx.getString(R.string.vehicle_range_km, s) },
                     avgConsumption = elec?.avgConsumption?.let { fmt1(it) },
-                    locked = locked, lockBusy = lockBusy, charging = charging, plugged = plugged, powerKw = powerKw,
+                    locked = locked, lockBusy = lockBusy, statusLine = statusLine,
+                    charging = charging, plugged = plugged, powerKw = powerKw,
                     phases = elec?.chargePhases, timeToFullMin = elec?.timeToFullyCharged,
                     chargeAmps = wholeOrNull(elec?.dcChargePileIAct) ?: wholeOrNull(elec?.chargeIAct),
                     chargeVolts = wholeOrNull(elec?.dcChargePileUAct) ?: wholeOrNull(elec?.chargeUAct),
-                    portOpen = elec?.chargePortOpen == true, chargeLimitPct = cfg.chargeLimitPct,
+                    portOpen = elec?.chargePortOpen == true, chargeLimitPct = chargeLimitPct,
+                    pendingChargeLimit = pendingChargeLimit,
                     driving = driving, speed = heroSpeed, speedUnit = heroSpeedUnit,
                     acOn = acOn, acHeating = acHeating,
                     cabinTemp = deg(climate?.interiorTemp), outsideTemp = deg(climate?.exteriorTemp),
@@ -325,7 +369,7 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
                     dataUsedGb = traffic?.usage?.toFloatOrNull(), dataTotalGb = traffic?.total?.toFloatOrNull(), dataLeftGb = traffic?.remain?.toFloatOrNull(),
                 ),
                 StudioHomeActions(
-                    onLockToggle = { door(!locked) },
+                    onLockToggle = { locked?.let { door(!it) } },
                     onClimate = { showClimate = true },
                     onCharge = { showCharge = true },
                     onWindows = { showWindows = true },
@@ -334,13 +378,7 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
                     onFlashHonk = { heroFx.onCommand(scope, Command.FLASH_HORN); fire(ctx.getString(R.string.vehicle_action_locate)) { deps.vehicleControl.send(Command.FLASH_HORN) } },
                     onFrunk = { heroFx.onCommand(scope, Command.FRONT_TRUNK); fire(ctx.getString(R.string.vehicle_frunk)) { deps.vehicleControl.send(Command.FRONT_TRUNK) } },
                     onFridge = { showFridge = true },
-                    // Same command and the same remembered value as the limit control in the charging sheet.
-                    onChargeLimit = { pct ->
-                        fire(ctx.getString(R.string.vehicle_action_charge)) {
-                            deps.control.send(Command.SET_CHARGE_SOC, listOf(ServiceParameter("soc", (pct * 10).toString())))
-                        }
-                        deps.config.update { it.copy(chargeLimitPct = pct) }
-                    },
+                    onChargeLimit = ::setChargeLimit,
                 ),
             )
         } else {
@@ -355,7 +393,7 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
             speedUnit = heroSpeedUnit, loading = info == null)
 
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            StatItem(stringResource(R.string.vehicle_stat_central_lock), if (locked) stringResource(R.string.vehicle_status_locked) else stringResource(R.string.vehicle_status_unlocked), if (locked) Brand.good else Brand.energy, Modifier.weight(1f))
+            StatItem(stringResource(R.string.vehicle_stat_central_lock), lockLabel, lockTint, Modifier.weight(1f))
             StatItem(stringResource(R.string.vehicle_stat_battery), soc?.let { ctx.getString(R.string.vehicle_pct, fmt(it)) } ?: dash, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
             StatItem(stringResource(R.string.vehicle_stat_range), rangeStr?.let { s -> s.toDoubleOrNull()?.let { Units.distance(it, cfg.distanceUnit) } ?: ctx.getString(R.string.vehicle_range_km, s) } ?: dash, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
             // Live average energy consumption (ElectricStatusVo.averPowerConsumption); unit is the
@@ -363,6 +401,7 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
             // the narrow 1/4-width stat column, instead of wrapping like "Avg · kWh/100km" did).
             StatItem(stringResource(R.string.vehicle_stat_avg_consumption), elec?.avgConsumption?.let { fmt1(it) } ?: dash, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
         }
+        Text(statusLine, color = Brand.muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         Divider()
 
         Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -373,8 +412,13 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
             // deps.vehicleControl (BLE-first, cloud fallback). Trunk is ALWAYS shown; its sheet offers
             // Open/Close on a powered tailgate, else latch unlock/lock, and reflects live state.
             val tiles = buildList<@Composable RowScope.() -> Unit> {
-                add { Ctl(if (locked) Icons.Filled.Lock else Icons.Filled.LockOpen, if (locked) stringResource(R.string.vehicle_status_locked) else stringResource(R.string.vehicle_status_unlocked),
-                    tint = if (locked) Brand.good else Brand.energy, active = true, modifier = Modifier.weight(1f)) { door(!locked) } }
+                add {
+                    Ctl(
+                        if (locked == false) Icons.Filled.LockOpen else Icons.Filled.Lock,
+                        lockLabel, tint = lockTint, active = locked != null, enabled = locked != null && !lockBusy,
+                        modifier = Modifier.weight(1f),
+                    ) { locked?.let { door(!it) } }
+                }
                 add { Ctl(climateIcon, stringResource(R.string.vehicle_climate), tint = climateTint, active = acOn, modifier = Modifier.weight(1f)) { showClimate = true } }
                 // Always open the sheet — charge limit, battery pre-conditioning (a PRE-charge action)
                 // and the charge-port control all live there, so it must be reachable when unplugged too.
@@ -461,11 +505,11 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     }
 
     if (showCharge) ChargeSheet(status, soc, powerKw, charging, plugged, elec,
-        initialLimitPct = cfg.chargeLimitPct,
+        confirmedLimit = chargeLimitPct, pendingLimit = pendingChargeLimit, limitError = chargeLimitError,
         devMode = cfg.devMode,
         range = rangeStr?.let { s -> s.toDoubleOrNull()?.let { Units.distance(it, cfg.distanceUnit) } ?: ctx.getString(R.string.vehicle_range_km, s) },
         onCmd = { c, extra -> fire(ctx.getString(R.string.vehicle_action_charge)) { deps.control.send(c, extra) } },
-        onLimitSet = { pct -> deps.config.update { it.copy(chargeLimitPct = pct) } },
+        onLimitSet = ::setChargeLimit,
         onDismiss = { showCharge = false })
     if (showClimate) ClimateSheet(status?.additionalVehicleStatus?.climateStatus,
         initialTemp = targetTemp, showSeatCool = caps.seatCool, showRearSeatCool = caps.rearSeatCool,
@@ -606,8 +650,8 @@ private fun StatItem(label: String, value: String, color: Color, modifier: Modif
 
 @Composable
 private fun Ctl(icon: ImageVector, label: String, tint: Color = MaterialTheme.colorScheme.onSurface,
-                active: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Column(modifier.clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally,
+                active: Boolean = false, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    Column(modifier.clickable(enabled = enabled, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.size(60.dp).clip(CircleShape)
             .background(if (active) tint.copy(alpha = .16f) else Brand.surface2)
@@ -704,7 +748,9 @@ private const val AC_CURRENT_MAX = 32
 private fun ChargeSheet(
     status: VehicleStatusBean?, soc: Float?, powerKw: Double?,
     charging: Boolean, plugged: Boolean, elec: ElectricStatusVo?,
-    initialLimitPct: Int = 80,
+    confirmedLimit: Float?,
+    pendingLimit: Int?,
+    limitError: String?,
     devMode: Boolean = false,
     /** Range in the user's unit (Studio look). */
     range: String? = null,
@@ -715,8 +761,7 @@ private fun ChargeSheet(
     val context = LocalContext.current
     val dash = stringResource(R.string.vehicle_dash)
     val portOpen = elec?.chargePortOpen == true
-    // Seed from the last-set value (the car has no reliable limit-read endpoint — see config).
-    var limit by remember { mutableStateOf(initialLimitPct.toFloat().coerceIn(50f, 100f)) }
+    var draftLimit by remember { mutableStateOf<Float?>(null) }
     if (Brand.isStudio) {
         // Same state and the same commands as the classic sheet below; only the layout differs.
         var amps by remember(elec?.acSettingCurrent, elec?.chargeIAct) {
@@ -736,18 +781,15 @@ private fun ChargeSheet(
                     soc = soc, range = range, charging = charging, plugged = plugged, powerKw = powerKw, phases = elec?.chargePhases,
                     amps = wholeOrNull(elec?.dcChargePileIAct) ?: wholeOrNull(elec?.chargeIAct),
                     volts = wholeOrNull(elec?.dcChargePileUAct) ?: wholeOrNull(elec?.chargeUAct),
-                    timeToFullMin = elec?.timeToFullyCharged, limitPct = limit.roundToInt(),
+                    timeToFullMin = elec?.timeToFullyCharged, limitPct = confirmedLimit,
+                    pendingLimit = pendingLimit, limitError = limitError,
                     preheatOn = elec?.hvBatteryPreHeatingActive == true, portOpen = portOpen, devMode = devMode,
                     carAmpsLine = elec?.acSettingCurrent?.let { context.getString(R.string.vehicle_car_reports_amps, it) }
                         ?: stringResource(R.string.vehicle_car_reports_not_set),
                     setAmps = amps, ampsMin = AC_CURRENT_MIN, ampsMax = AC_CURRENT_MAX,
                 ),
                 StudioChargeActions(
-                    onLimit = { pct ->
-                        limit = pct.toFloat()
-                        onCmd(Command.SET_CHARGE_SOC, listOf(ServiceParameter("soc", (pct * 10).toString())))
-                        onLimitSet(pct)
-                    },
+                    onLimit = onLimitSet,
                     onPreheat = { on -> onCmd(if (on) Command.BATTERY_PREHEAT_ON else Command.BATTERY_PREHEAT_OFF, emptyList()) },
                     onPortOpen = { onCmd(Command.CHARGE_LID_OPEN, emptyList()) },
                     onPortClose = { onCmd(Command.CHARGE_LID_CLOSE, emptyList()) },
@@ -773,27 +815,26 @@ private fun ChargeSheet(
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(stringResource(R.string.vehicle_charge_limit_target), fontWeight = FontWeight.SemiBold); Text(context.getString(R.string.vehicle_pct, limit.roundToInt().toString()), color = Brand.muted, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.vehicle_charge_limit_target), fontWeight = FontWeight.SemiBold)
+                Text(chargeLimitValue(draftLimit ?: confirmedLimit), color = Brand.muted, fontWeight = FontWeight.SemiBold)
             }
-            // Full 0–100 scale so the fill reads as the ACTUAL target % (an 80% limit fills 80% of
-            // the bar), but dragging is clamped to ≥50 — the 0–50 region is a fixed floor you can't
-            // set below, marked with a tick at 50%. steps=19 → 5% snapping across the whole range.
-            Slider(value = limit, onValueChange = { limit = it.coerceAtLeast(50f) }, valueRange = 0f..100f, steps = 19,
-                // soc is TENTHS of a percent (stock: 90.3% = "903", 94.9% = "949"). Send pct×10.
-                // roundToInt (not toInt) because a snapped stop lands on a float a hair below the integer
-                // (the 90% stop is 89.9999f), and truncation would charge to 89/59 instead of 90/60. (#46)
+            if (pendingLimit != null) Text(stringResource(R.string.vehicle_charge_limit_pending, pendingLimit), color = Brand.muted)
+            limitError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            val sliderLimit = draftLimit ?: confirmedLimit ?: 50f
+            Slider(value = sliderLimit, onValueChange = { draftLimit = it.coerceAtLeast(50f) },
+                enabled = pendingLimit == null, valueRange = 0f..100f, steps = 19,
                 onValueChangeFinished = {
-                    val pct = limit.roundToInt()
-                    onCmd(Command.SET_CHARGE_SOC, listOf(ServiceParameter("soc", (pct * 10).toString())))
-                    onLimitSet(pct) // remember it so the slider shows this next open
+                    draftLimit?.roundToInt()?.let(onLimitSet)
+                    draftLimit = null
                 },
                 colors = SliderDefaults.colors(thumbColor = Brand.good, activeTrackColor = Brand.good),
                 // Slim, green track. Fill fraction = limit/100 (absolute %), so thumb (positioned by
                 // the 0–100 value) and fill edge coincide. The tick at 50% shows the min floor.
-                thumb = { Box(Modifier.size(15.dp).clip(CircleShape).background(Brand.good)) },
+                thumb = { Box(Modifier.size(15.dp).clip(CircleShape)
+                        .background(if (draftLimit != null || confirmedLimit != null) Brand.good else Brand.faint)) },
                 track = {
                     Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Brand.line)) {
-                        Box(Modifier.fillMaxWidth((limit / 100f).coerceIn(0f, 1f)).height(4.dp).clip(CircleShape).background(Brand.good))
+                        Box(Modifier.fillMaxWidth(((draftLimit ?: confirmedLimit ?: 0f) / 100f).coerceIn(0f, 1f)).height(4.dp).clip(CircleShape).background(Brand.good))
                         // Min-floor marker at 50% — a dark tick that pokes through the fill.
                         Box(Modifier.fillMaxWidth(0.5f), contentAlignment = Alignment.CenterEnd) {
                             Box(Modifier.size(width = 2.dp, height = 10.dp).background(MaterialTheme.colorScheme.surface))
@@ -1388,6 +1429,17 @@ internal fun rememberAssetBitmap(path: String): ImageBitmap? {
         runCatching { ctx.assets.open(path).use { BitmapFactory.decodeStream(it) }.asImageBitmap() }.getOrNull()
     }
 }
+
+private fun formatStatusTime(context: Context, epochMs: Long): String {
+    val date = java.util.Date(epochMs)
+    val day = android.text.format.DateFormat.getDateFormat(context).format(date)
+    val time = android.text.format.DateFormat.getTimeFormat(context).format(date)
+    return "$day $time"
+}
+
+@Composable
+internal fun chargeLimitValue(percent: Float?): String =
+    percent?.let { stringResource(R.string.vehicle_pct, fmt(it)) } ?: stringResource(R.string.vehicle_status_unknown)
 
 internal fun fmt(f: Float) = if (f % 1f == 0f) f.toInt().toString() else "%.1f".format(f)
 internal fun fmt1(d: Double) = "%.1f".format(d)

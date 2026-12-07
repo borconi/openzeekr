@@ -168,8 +168,10 @@ internal class CarLocation(val pos: Pair<Double, Double>?, val updatedAt: Long?)
 @Composable
 internal fun rememberCarLocation(deps: Deps): CarLocation {
     // Observe the live status so the map follows the car as it moves (no tab switch needed).
-    val status by deps.vehicleState.state.collectAsState()
-    LaunchedEffect(Unit) { runCatching { deps.vehicleState.refresh() } }   // seed promptly on open
+    val cfg by deps.config.config.collectAsState()
+    val snapshot by deps.vehicleState.snapshot.collectAsState()
+    val status = snapshot?.takeIf { it.vin == cfg.vin }?.status
+    LaunchedEffect(cfg.vin) { runCatching { deps.vehicleState.refresh(cfg.vin) } }
     val p = status?.basicVehicleStatus?.position
     val la = p?.latitude
     val lo = p?.longitude

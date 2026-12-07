@@ -57,7 +57,9 @@ internal class StudioChargeState(
     val amps: Int?,
     val volts: Int?,
     val timeToFullMin: Int?,
-    val limitPct: Int,
+    val limitPct: Float?,
+    val pendingLimit: Int?,
+    val limitError: String?,
     val preheatOn: Boolean,
     val portOpen: Boolean,
     /** Developer mode: show the AC charge-current control. */
@@ -104,18 +106,21 @@ internal fun ColumnScope.StudioChargeBody(s: StudioChargeState, a: StudioChargeA
             }
         }
         ChargeLimitBar(s.soc, s.limitPct, s.charging, Modifier.padding(horizontal = 14.dp),
-            onPreview = { previewLimit = it }, onLimit = a.onLimit)
+            enabled = s.pendingLimit == null, onPreview = { previewLimit = it }, onLimit = a.onLimit)
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(stringResource(R.string.vehicle_charge_limit_target), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
-                Text(stringResource(R.string.vehicle_charge_limit_drag_hint), fontSize = 12.5.sp, color = Brand.muted)
+                val hint = s.pendingLimit?.let { stringResource(R.string.vehicle_charge_limit_pending, it) }
+                    ?: stringResource(R.string.vehicle_charge_limit_drag_hint)
+                Text(hint, fontSize = 12.5.sp, color = Brand.muted)
             }
-            Text(stringResource(R.string.vehicle_pct, (previewLimit ?: s.limitPct).toString()), fontFamily = Brand.display, fontSize = 24.sp,
+            Text(chargeLimitValue(previewLimit?.toFloat() ?: s.limitPct), fontFamily = Brand.display, fontSize = 24.sp,
                 fontWeight = FontWeight.Bold, color = if (previewLimit != null) Brand.accent else Brand.text, maxLines = 1, softWrap = false)
         }
     }
 
+    s.limitError?.let { Text(it, color = Brand.crit) }
     if (s.charging) ChargingStrip(s.powerKw, s.phases, s.amps, s.volts, s.timeToFullMin, s.limitPct)
 
     StudioCard {

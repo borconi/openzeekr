@@ -333,7 +333,7 @@
     <string name="vehicle_fridge_holding">Palaiko tikslą</string>
     <string name="vehicle_fridge_running">Veikia</string>
     <string name="vehicle_fridge_off">Išjungta</string>
-    <string name="vehicle_fridge_set_temp">Nustatykite temperatūrą (nuo −6 iki 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Nustatykite temperatūrą (nuo %1$d iki %2$d °C)</string>
     <string name="vehicle_const_temp">Pastovi temp.</string>
     <string name="vehicle_defrost">Atitirpinimas</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->

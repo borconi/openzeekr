@@ -334,7 +334,7 @@
     <string name="vehicle_fridge_holding">Holder målet</string>
     <string name="vehicle_fridge_running">I gang</string>
     <string name="vehicle_fridge_off">Av</string>
-    <string name="vehicle_fridge_set_temp">Still inn temperaturen (−6 til 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Still inn temperaturen (%1$d til %2$d °C)</string>
     <string name="vehicle_const_temp">Konst. temp</string>
     <string name="vehicle_defrost">Avising</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->

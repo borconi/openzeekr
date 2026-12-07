@@ -334,7 +334,7 @@
     <string name="vehicle_fridge_holding">Qed iżomm il-mira</string>
     <string name="vehicle_fridge_running">Qed jaħdem</string>
     <string name="vehicle_fridge_off">Mitfi</string>
-    <string name="vehicle_fridge_set_temp">Issettja t-temperatura (−6 sa 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Issettja t-temperatura (%1$d sa %2$d °C)</string>
     <string name="vehicle_const_temp">Temp. kostanti</string>
     <string name="vehicle_defrost">Defrost</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->

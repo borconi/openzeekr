@@ -183,8 +183,13 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
         temperature: Double,
         thermostat: Boolean,
         durationMinutes: Int?,
+        temperatureLimits: FridgeTemperatureLimits,
     ): CallResult<RemoteControlResponse> {
-        val (command, parameters) = protocol.command(on, temperature, thermostat, durationMinutes)
+        if (on && !temperatureLimits.allows(temperature)) {
+            return CallResult.Err("Temperature is outside the refrigerator's supported range")
+        }
+        val target = if (on) temperature else temperatureLimits.normalize(temperature)
+        val (command, parameters) = protocol.command(on, target, thermostat, durationMinutes)
         return send(command, parameters)
     }
 

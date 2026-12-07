@@ -333,7 +333,7 @@
     <string name="vehicle_fridge_holding">A manter o alvo</string>
     <string name="vehicle_fridge_running">Em funcionamento</string>
     <string name="vehicle_fridge_off">Desligado</string>
-    <string name="vehicle_fridge_set_temp">Definir a temperatura (−6 a 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Definir a temperatura (%1$d a %2$d °C)</string>
     <string name="vehicle_const_temp">Temp. const.</string>
     <string name="vehicle_defrost">Descongelar</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->

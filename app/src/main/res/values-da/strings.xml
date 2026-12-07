@@ -334,7 +334,7 @@
     <string name="vehicle_fridge_holding">Holder mål</string>
     <string name="vehicle_fridge_running">Kører</string>
     <string name="vehicle_fridge_off">Fra</string>
-    <string name="vehicle_fridge_set_temp">Indstil temperaturen (−6 til 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Indstil temperaturen (%1$d til %2$d °C)</string>
     <string name="vehicle_const_temp">Konst. temp</string>
     <string name="vehicle_defrost">Afrim</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->

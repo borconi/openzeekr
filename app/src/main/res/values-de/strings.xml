@@ -334,7 +334,7 @@
     <string name="vehicle_fridge_holding">Zieltemperatur halten</string>
     <string name="vehicle_fridge_running">Läuft</string>
     <string name="vehicle_fridge_off">Aus</string>
-    <string name="vehicle_fridge_set_temp">Temperatur einstellen (−6 bis 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Temperatur einstellen (%1$d bis %2$d °C)</string>
     <string name="vehicle_const_temp">Konst. Temp</string>
     <string name="vehicle_defrost">Enteisen</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->

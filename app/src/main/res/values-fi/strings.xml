@@ -333,7 +333,7 @@
     <string name="vehicle_fridge_holding">Pitää tavoitetta</string>
     <string name="vehicle_fridge_running">Käynnissä</string>
     <string name="vehicle_fridge_off">Pois</string>
-    <string name="vehicle_fridge_set_temp">Aseta lämpötila (−6 ... 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Aseta lämpötila (%1$d ... %2$d °C)</string>
     <string name="vehicle_const_temp">Vakiolämpö</string>
     <string name="vehicle_defrost">Huurteenpoisto</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->

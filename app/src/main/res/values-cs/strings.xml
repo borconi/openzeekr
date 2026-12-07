@@ -333,7 +333,7 @@
     <string name="vehicle_fridge_holding">Udržuje cílovou teplotu</string>
     <string name="vehicle_fridge_running">Běží</string>
     <string name="vehicle_fridge_off">Vypnuto</string>
-    <string name="vehicle_fridge_set_temp">Nastavte teplotu (−6 až 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Nastavte teplotu (%1$d až %2$d °C)</string>
     <string name="vehicle_const_temp">Stálá tepl.</string>
     <string name="vehicle_defrost">Odmrazování</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->

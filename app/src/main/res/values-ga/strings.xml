@@ -334,7 +334,7 @@
     <string name="vehicle_fridge_holding">Ag coinneáil na sprice</string>
     <string name="vehicle_fridge_running">Ar siúl</string>
     <string name="vehicle_fridge_off">As</string>
-    <string name="vehicle_fridge_set_temp">Socraigh an teocht (−6 go 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Socraigh an teocht (%1$d go %2$d °C)</string>
     <string name="vehicle_const_temp">Teocht chothrom</string>
     <string name="vehicle_defrost">Dísreoigh</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->

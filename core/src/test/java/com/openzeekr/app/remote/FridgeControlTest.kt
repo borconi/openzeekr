@@ -9,9 +9,37 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FridgeControlTest {
+    @Test fun temperatureLimitsFollowTheVehicleCodes() {
+        fun cooling(vehicle: String): ClosedFloatingPointRange<Double> {
+            val info = VehicleGarage.parse(Json.parseToJsonElement("[$vehicle]"))
+            return FridgeTemperatureLimits.forVehicle(info).cooling
+        }
+
+        assertEquals(-6.0..15.0, cooling("""{"appInnerCode":"EF1E-M-R"}"""))
+        assertEquals(-6.0..15.0, cooling("""{"appModelCode":"CC1E"}"""))
+        assertEquals(-6.0..15.0, cooling("""{"modelName":"Zeekr 7X"}"""))
+        assertEquals(-6.0..20.0, cooling("""{"appInnerCode":"BX1E-A2-EU"}"""))
+        assertEquals(-15.0..20.0, cooling("""{"appInnerCode":"CX1E-EU"}"""))
+        assertEquals(-15.0..20.0, cooling("""{"appYearCode":"1229"}"""))
+        assertEquals(-6.0..20.0, cooling("""{"appInnerCode":"cx1e-a1-m"}"""))
+        assertEquals(-6.0..20.0, cooling("""{"appModelCode":"CX1E","appYearCode":"1947"}"""))
+    }
+
+    @Test fun keepsTheCoolingAndHeatingLimitsSeparateAndNormalizesOlderSetpoints() {
+        val limits = FridgeTemperatureLimits.forVehicle(null)
+        for (target in listOf(-6.0, 15.0, 35.0, 50.0)) assertTrue(limits.allows(target))
+        for (target in listOf(-7.0, 15.5, 34.0, 51.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertFalse(limits.allows(target))
+        }
+        assertEquals(15.0, limits.normalize(22.0), 0.0)
+        assertEquals(50.0, limits.normalize(60.0), 0.0)
+        assertEquals(5.0, limits.normalize(Double.NaN), 0.0)
+    }
+
     @Test fun advancedFridgeRequiresTheRefrigeratorParameterOnItsOwnCapability() {
         val capabilities = VehicleCapabilityParse.parse(Json.parseToJsonElement("""
             [

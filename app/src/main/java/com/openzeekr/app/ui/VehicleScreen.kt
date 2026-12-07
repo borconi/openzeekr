@@ -62,6 +62,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -73,6 +76,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,6 +100,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.openzeekr.app.Deps
 import com.openzeekr.app.R
 import com.openzeekr.app.ble.DkBleManager
@@ -103,6 +110,7 @@ import com.openzeekr.app.config.Units
 import com.openzeekr.app.net.model.ClimateStatusVo
 import com.openzeekr.app.net.model.ElectricStatusVo
 import com.openzeekr.app.net.model.FridgeProtocol
+import com.openzeekr.app.remote.FridgeTemperatureLimits
 import com.openzeekr.app.net.model.GrilleFinish
 import com.openzeekr.app.net.model.ServiceParameter
 import com.openzeekr.app.net.model.VehicleInfo
@@ -112,6 +120,7 @@ import com.openzeekr.app.remote.Command
 import com.openzeekr.app.remote.DEFAULT_FRIDGE_DURATION_MINUTES
 import com.openzeekr.app.ui.theme.Brand
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -217,6 +226,7 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     var showClimate by remember { mutableStateOf(false) }
     var showWindows by remember { mutableStateOf(false) }
     val fridgeProtocol = caps.fridgeProtocolFor(info)
+    val fridgeTemperatureLimits = FridgeTemperatureLimits.forVehicle(info)
     var showFridge by remember(cfg.vin) { mutableStateOf(false) }
     var fridgeOn by remember(cfg.vin, fridgeProtocol) {
         mutableStateOf(fridgeProtocol == FridgeProtocol.ZAE && readFridgeOn(ctx))
@@ -256,6 +266,18 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
             fridgeLoading = false
         }
     }
+    // Periodic sensor reads must leave the temperature, timer, and thermostat drafts alone.
+    RefreshFridgeTemperature(
+        vin = cfg.vin,
+        enabled = showFridge && fridgeProtocol == FridgeProtocol.ZAJ && !fridgeLoading && !fridgeSending,
+        readTemperature = {
+            val result = deps.control.fridgeStatus()
+            if (deps.config.current().vin == cfg.vin) {
+                (result as? CallResult.Ok)?.value?.currentTemperature
+            } else null
+        },
+        onReading = { fridgeCurrentTemp = it },
+    )
     // Use the animated hero when this build includes the model's asset pack.
     val heroFx = remember { Hero3dFx() }
     val savedGrille = cfg.vehicleGrilleOverrides[cfg.vin]
@@ -557,6 +579,7 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     if (showFridge && fridgeProtocol != null) FridgeSheet(
         isOn = fridgeOn,
         initialTemp = fridgeTemp,
+        temperatureLimits = fridgeTemperatureLimits,
         currentTemp = fridgeCurrentTemp,
         showCurrentTemp = fridgeProtocol == FridgeProtocol.ZAJ,
         initialThermostat = fridgeThermostat,
@@ -578,7 +601,9 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
                 scope.launch {
                     try {
                         if (deps.config.current().vin != fridgeVin) return@launch
-                        val result = deps.control.sendFridge(fridgeProtocol, on, temp, thermostat, duration)
+                        val result = deps.control.sendFridge(
+                            fridgeProtocol, on, temp, thermostat, duration, fridgeTemperatureLimits,
+                        )
                         if (deps.config.current().vin != fridgeVin) return@launch
                         when (result) {
                             is CallResult.Ok -> {
@@ -1171,11 +1196,35 @@ private fun ClimateSheet(
     }
 }
 
+@Composable
+internal fun RefreshFridgeTemperature(
+    vin: String,
+    enabled: Boolean,
+    readTemperature: suspend () -> Double?,
+    onReading: (Double) -> Unit,
+) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val read by rememberUpdatedState(readTemperature)
+    val update by rememberUpdatedState(onReading)
+    LaunchedEffect(vin, enabled, lifecycle) {
+        if (!enabled || vin.isBlank()) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // Give the sensor a moment to settle after opening the sheet or sending a command.
+            delay(2_000)
+            while (isActive) {
+                read()?.let(update)
+                delay(5_000)
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FridgeSheet(
     isOn: Boolean,
     initialTemp: Double,
+    temperatureLimits: FridgeTemperatureLimits,
     currentTemp: Double?,
     showCurrentTemp: Boolean,
     initialThermostat: Boolean,
@@ -1189,24 +1238,44 @@ internal fun FridgeSheet(
     onDismiss: () -> Unit,
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var temp by remember(initialTemp) { mutableStateOf(initialTemp) }
+    var temp by remember(initialTemp, temperatureLimits) {
+        mutableStateOf(temperatureLimits.normalize(initialTemp))
+    }
+    var previousCoolingTemp by remember(temperatureLimits) { mutableStateOf(5.0) }
+    var previousHeatingTemp by remember(temperatureLimits) { mutableStateOf(temperatureLimits.heating.start) }
     var constTemp by remember(initialThermostat) { mutableStateOf(initialThermostat) }
     var pendingUpdate by remember { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
+    val temperatureFormat = java.text.NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }
+    val targetLabel = stringResource(R.string.vehicle_celsius, temperatureFormat.format(temp))
     val displayTemperature = if (showCurrentTemp) {
-        val reading = currentTemp?.let {
-            java.text.NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(it)
-        }
-        if (reading != null) stringResource(R.string.vehicle_celsius, reading) else stringResource(R.string.vehicle_dash)
-    } else stringResource(R.string.vehicle_celsius, temp.toInt())
+        if (currentTemp != null) {
+            stringResource(R.string.vehicle_celsius, temperatureFormat.format(currentTemp))
+        } else stringResource(R.string.vehicle_dash)
+    } else targetLabel
+    val activeRange = temperatureLimits.rangeFor(temp)
+    val heatingSelected = activeRange == temperatureLimits.heating
+    val rangeLabel = stringResource(R.string.vehicle_fridge_set_temp, activeRange.start.toInt(), activeRange.endInclusive.toInt())
+    val canDecrease = !busy && temp > activeRange.start
+    val canIncrease = !busy && temp < activeRange.endInclusive
     val temperatureLabel = stringResource(
         if (showCurrentTemp) R.string.vehicle_fridge_current_temp else R.string.vehicle_fridge_target_temp,
     )
     fun setTemperature(value: Double) {
-        if (busy || value !in -6.0..50.0) return
+        if (busy || value == temp || !temperatureLimits.allows(value)) return
         temp = value
         onTempChange(value)
         pendingUpdate = isOn
+    }
+    fun selectMode(heating: Boolean) {
+        if (busy || heating == heatingSelected) return
+        if (heating) {
+            previousCoolingTemp = temp
+            setTemperature(previousHeatingTemp)
+        } else {
+            previousHeatingTemp = temp
+            setTemperature(previousCoolingTemp)
+        }
     }
     fun setThermostat(value: Boolean) {
         if (busy) return
@@ -1241,14 +1310,29 @@ internal fun FridgeSheet(
             FridgeTimerButton(durationMinutes, enabled = !busy, onClick = { showTimer = true })
         }
     }
+    val modePicker: @Composable () -> Unit = {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            SegmentedButton(
+                selected = !heatingSelected, onClick = { selectMode(false) }, enabled = !busy,
+                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+            ) { Text(stringResource(R.string.vehicle_fridge_cooling)) }
+            SegmentedButton(
+                selected = heatingSelected, onClick = { selectMode(true) }, enabled = !busy,
+                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+            ) { Text(stringResource(R.string.vehicle_fridge_heating)) }
+        }
+    }
+    val decrease = { setTemperature((temp - 1.0).coerceIn(activeRange)) }
+    val increase = { setTemperature((temp + 1.0).coerceIn(activeRange)) }
     if (Brand.isStudio) {
         StudioSheet(onDismiss, stringResource(R.string.vehicle_refrigerator)) {
             StudioFridgeBody(
-                temp = temp, on = isOn, constTemp = constTemp,
+                on = isOn, constTemp = constTemp,
                 displayTemperature = displayTemperature, temperatureLabel = temperatureLabel,
+                targetLabel = targetLabel, rangeLabel = rangeLabel, modePicker = modePicker,
                 showThermostat = showThermostat,
-                onMinus = { setTemperature(temp - 1.0) },
-                onPlus = { setTemperature(temp + 1.0) },
+                canDecrease = canDecrease, canIncrease = canIncrease,
+                onMinus = decrease, onPlus = increase,
                 onConstTemp = ::setThermostat,
                 onPower = ::togglePower,
             )
@@ -1272,13 +1356,14 @@ internal fun FridgeSheet(
                 Text(displayTemperature, fontSize = 34.sp, fontWeight = FontWeight.Bold)
                 Text(if (isOn) (if (constTemp) stringResource(R.string.vehicle_fridge_holding) else stringResource(R.string.vehicle_fridge_running)) else stringResource(R.string.vehicle_fridge_off), color = Brand.muted, fontSize = 12.sp)
             }
+            modePicker()
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.vehicle_fridge_set_temp), color = Brand.muted, fontSize = 12.sp)
+                    Text(rangeLabel, color = Brand.muted, fontSize = 12.sp)
                     Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        StepBtn(stringResource(R.string.vehicle_step_minus)) { setTemperature(temp - 1.0) }
-                        Text(stringResource(R.string.vehicle_celsius, temp.toInt()), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        StepBtn(stringResource(R.string.vehicle_step_plus)) { setTemperature(temp + 1.0) }
+                        StepBtn(stringResource(R.string.vehicle_step_minus), canDecrease, decrease)
+                        Text(targetLabel, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        StepBtn(stringResource(R.string.vehicle_step_plus), canIncrease, increase)
                     }
                 }
                 if (showThermostat) {
@@ -1344,11 +1429,15 @@ private fun FridgeTimerDialog(
 }
 
 @Composable
-private fun StepBtn(label: String, onClick: () -> Unit) {
+private fun StepBtn(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
-        Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Brand.surface2).clickable(onClick = onClick),
+        Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Brand.surface2)
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Text(label, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface) }
+    ) {
+        val color = MaterialTheme.colorScheme.onSurface
+        Text(label, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = if (enabled) color else color.copy(alpha = 0.38f))
+    }
 }
 
 // Zeekr interior palette (from the cabin reference shots): light warm-grey seats, a copper accent

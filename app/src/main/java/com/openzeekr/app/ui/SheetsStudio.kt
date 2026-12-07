@@ -211,9 +211,10 @@ internal fun StudioWindowsSheet(
 
 @Composable
 internal fun ColumnScope.StudioFridgeBody(
-    temp: Double, on: Boolean, constTemp: Boolean,
+    on: Boolean, constTemp: Boolean,
     displayTemperature: String, temperatureLabel: String,
-    showThermostat: Boolean,
+    targetLabel: String, rangeLabel: String, modePicker: @Composable () -> Unit,
+    showThermostat: Boolean, canDecrease: Boolean, canIncrease: Boolean,
     onMinus: () -> Unit, onPlus: () -> Unit, onConstTemp: (Boolean) -> Unit, onPower: () -> Unit,
 ) {
     // Temperature display and the power button.
@@ -230,13 +231,14 @@ internal fun ColumnScope.StudioFridgeBody(
         }
     }
     StudioCard {
-        Text(stringResource(R.string.vehicle_fridge_set_temp), fontSize = 13.sp, color = Brand.muted)
+        modePicker()
+        Text(rangeLabel, fontSize = 13.sp, color = Brand.muted)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             StudioStepper(
-                stringResource(R.string.vehicle_celsius, temp.toInt()),
+                targetLabel,
                 stringResource(R.string.vehicle_step_minus), stringResource(R.string.vehicle_step_plus),
                 stringResource(R.string.vehicle_temp_lower_cd), stringResource(R.string.vehicle_temp_raise_cd),
-                minusEnabled = temp > -6.0, plusEnabled = temp < 50.0, onMinus = onMinus, onPlus = onPlus,
+                minusEnabled = canDecrease, plusEnabled = canIncrease, onMinus = onMinus, onPlus = onPlus,
             )
         }
         if (showThermostat) {

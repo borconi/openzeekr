@@ -333,7 +333,7 @@
     <string name="vehicle_fridge_holding">Menține ținta</string>
     <string name="vehicle_fridge_running">Funcționează</string>
     <string name="vehicle_fridge_off">Oprit</string>
-    <string name="vehicle_fridge_set_temp">Setează temperatura (−6 până la 50 °C)</string>
+    <string name="vehicle_fridge_set_temp">Setează temperatura (%1$d până la %2$d °C)</string>
     <string name="vehicle_const_temp">Temp. const.</string>
     <string name="vehicle_defrost">Dezghețare</string>
     <!-- ===== OnboardingScreen (onb_) ===== -->

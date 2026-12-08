@@ -19,7 +19,11 @@ import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
 import retrofit2.http.QueryMap
+import retrofit2.http.Tag
 import retrofit2.http.Url
+
+/** Associates requests with the vehicle selected when the operation started. */
+data class VehicleRequest(val vin: String)
 
 /**
  * The remote (cloud) API surface, reconstructed from the ECARX/Geely TSP
@@ -70,12 +74,13 @@ interface TspApi {
     @POST("/ms-charge-manage/api/v2.0/charge/setTravelPlan")
     suspend fun setTravelPlan(
         @Body body: com.openzeekr.app.net.model.SetTravelPlanRequest,
+        @Tag vehicle: VehicleRequest,
     ): BaseResponse<com.openzeekr.app.net.model.SetTravelPlanResponse>
 
     // List the current departure schedules. Stock issues this as a POST with an EMPTY body
     // (no @Body / no params). (stock VclEnergyApi.getTravelPlanV2 → List<BookingTravelSetting>.)
     @POST("/ms-charge-manage/api/v2.0/charge/getTravelPlan")
-    suspend fun getTravelPlans(): BaseResponse<List<com.openzeekr.app.net.model.BookingTravelSetting>>
+    suspend fun getTravelPlans(@Tag vehicle: VehicleRequest): BaseResponse<List<com.openzeekr.app.net.model.BookingTravelSetting>>
 
     // ---- vehicle status (VIN via X-VIN header) ----
     // Stock always sends latest=false & target=new; the gateway may 4xx without them.

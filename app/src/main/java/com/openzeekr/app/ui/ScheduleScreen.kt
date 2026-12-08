@@ -8,27 +8,30 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,13 +48,24 @@ import androidx.compose.ui.unit.sp
 import com.openzeekr.app.Deps
 import com.openzeekr.app.R
 import com.openzeekr.app.net.model.BookingTravelSetting
-import com.openzeekr.app.net.model.CycleTime
-import com.openzeekr.app.net.model.TravelClimateSetting
-import com.openzeekr.app.net.model.TravelSeatSetting
-import com.openzeekr.app.net.model.TravelWheelSetting
+import com.openzeekr.app.net.model.DepartureCapabilities
+import com.openzeekr.app.net.model.DeparturePreset
+import com.openzeekr.app.net.model.DepartureSeat
+import com.openzeekr.app.net.model.departureComfort
+import com.openzeekr.app.net.model.MAX_DEPARTURE_TEMPERATURE
+import com.openzeekr.app.net.model.MIN_DEPARTURE_TEMPERATURE
+import com.openzeekr.app.net.model.departureDays
+import com.openzeekr.app.net.model.departureTime
+import com.openzeekr.app.net.model.isCycleDeparture
+import com.openzeekr.app.net.model.prepareDepartureForWrite
+import com.openzeekr.app.net.model.saveDepartureSchedule
 import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.ui.theme.Brand
 import kotlinx.coroutines.launch
+import java.time.LocalTime
+import java.util.Locale
+
+private const val MAX_DEPARTURES = 5
 
 /**
  * Scheduled charging + departure ("booking travel") — both stored car-side on the TSP
@@ -60,15 +74,22 @@ import kotlinx.coroutines.launch
  *  - Charging schedule: off-peak charge windows (serviceId "ZAZ"). A single wholesale
  *    setting (priority-to-SOC + a list of start/end windows) you edit and save.
  *  - Departure schedule: precondition-by-departure-time plans (serviceId "ZAO", CRUD via
- *    start/edit/stop). Each has a name, a departure time, recurring weekdays, and an optional
- *    battery-preheat / cabin-preheat block.
+ *    start/edit/stop). Each has a name, a departure time, an optional cycle, and comfort settings.
  *
  * Self-contained: expose [ScheduleScreen] and wire a nav entry in AppRoot (owned by the parent).
  */
 @Composable
 fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = Modifier) {
+    val config by deps.config.config.collectAsState()
+    key(config.vin) { VehicleSchedule(deps, config.vin, snackbar, modifier) }
+}
+
+@Composable
+private fun VehicleSchedule(deps: Deps, vin: String, snackbar: (String) -> Unit, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
+    val snapshot by deps.capabilities.state.collectAsState()
+    val equipment = snapshot.forVehicle(vin).departure
 
     // ---- charging schedule state (V1: a single daily window per timerId) ----
     var chargeEnabled by remember { mutableStateOf(false) }
@@ -85,7 +106,13 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
     // ---- departure schedule state ----
     val departures = remember { mutableStateListOf<BookingTravelSetting>() }
     var depLoading by remember { mutableStateOf(true) }
-    var showAddDeparture by remember { mutableStateOf(false) }
+    var depSaving by remember { mutableStateOf(false) }
+    var showDepartureEditor by remember { mutableStateOf(false) }
+    var showDeparturePresets by remember { mutableStateOf(false) }
+    var departurePreset by remember { mutableStateOf(DeparturePreset.CUSTOM) }
+    var editingDeparture by remember { mutableStateOf<BookingTravelSetting?>(null) }
+    var editorError by remember { mutableStateOf<String?>(null) }
+    val departureLimitReached = departures.size >= MAX_DEPARTURES
 
     suspend fun reloadCharge() {
         chargeLoading = true
@@ -106,14 +133,20 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
 
     suspend fun reloadDepartures() {
         depLoading = true
-        when (val r = deps.schedule.departures()) {
+        when (val r = deps.schedule.departures(vin)) {
             is CallResult.Ok -> { departures.clear(); departures.addAll(r.value) }
             is CallResult.Err -> snackbar(ctx.getString(R.string.sched_departures_load_failed, r.message))
         }
         depLoading = false
     }
 
-    LaunchedEffect(Unit) { reloadCharge(); reloadDepartures() }
+    LaunchedEffect(Unit) {
+        deps.capabilities.ensureLoaded()
+        reloadCharge()
+    }
+    LaunchedEffect(equipment.supported) {
+        if (equipment.supported) reloadDepartures()
+    }
 
     // ---- the commands, shared by both looks ----
     fun saveCharge() {
@@ -137,34 +170,53 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
         // Optimistic: the car applies this asynchronously (returns a sessionId) and may
         // be asleep, so an immediate re-GET reads the OLD state and would revert the
         // toggle. Reflect the intended state locally; the car syncs when it next wakes.
-        val updated = d.copy(sts = if (on) 1 else 0)
-        val idx = departures.indexOfFirst { it.btId == d.btId }
+        if (depLoading || depSaving || deps.config.current().vin != vin ||
+            !deps.capabilities.state.value.forVehicle(vin).departure.supported
+        ) return
+        val updated = d.copy(sts = if (on) 1 else 0).prepareDepartureForWrite()
+        depSaving = true
         scope.launch {
-            val r = deps.schedule.updateDeparture(updated.sanitizedForWrite())
-            when (r) {
-                is CallResult.Ok -> {
-                    if (idx >= 0) departures[idx] = updated
-                    snackbar(if (on) ctx.getString(R.string.sched_departure_enabled) else ctx.getString(R.string.sched_departure_disabled))
+            try {
+                when (val r = deps.schedule.updateDeparture(vin, updated)) {
+                    is CallResult.Ok -> {
+                        val index = departures.indexOfFirst { it.btId == d.btId }
+                        if (index >= 0) departures[index] = updated
+                        snackbar(ctx.getString(if (on) R.string.sched_departure_enabled else R.string.sched_departure_disabled))
+                    }
+                    is CallResult.Err -> snackbar(ctx.getString(R.string.sched_update_failed, r.message))
                 }
-                is CallResult.Err -> snackbar(ctx.getString(R.string.sched_update_failed, r.message))
+            } finally {
+                depSaving = false
             }
         }
     }
 
     fun deleteDeparture(d: BookingTravelSetting) {
-        // Departures are fixed car-side slots; "delete" disables the slot (command stop).
-        // Optimistic local update for the same async/asleep reason as the toggle.
-        val idx = departures.indexOfFirst { it.btId == d.btId }
+        if (depLoading || depSaving || deps.config.current().vin != vin ||
+            !deps.capabilities.state.value.forVehicle(vin).departure.supported
+        ) return
+        depSaving = true
         scope.launch {
-            val r = deps.schedule.deleteDeparture(d.sanitizedForWrite())
-            when (r) {
-                is CallResult.Ok -> {
-                    if (idx >= 0) departures[idx] = d.copy(sts = 0)
-                    snackbar(ctx.getString(R.string.sched_departure_deleted))
+            try {
+                when (val r = deps.schedule.deleteDeparture(vin, d.prepareDepartureForWrite())) {
+                    is CallResult.Ok -> {
+                        // The cloud accepted the stop command. The car can apply it asynchronously.
+                        departures.removeAll { it.btId == d.btId }
+                        snackbar(ctx.getString(R.string.sched_departure_deleted))
+                    }
+                    is CallResult.Err -> snackbar(ctx.getString(R.string.sched_delete_failed, r.message))
                 }
-                is CallResult.Err -> snackbar(ctx.getString(R.string.sched_delete_failed, r.message))
+            } finally {
+                depSaving = false
             }
         }
+    }
+
+    fun openDepartureEditor(setting: BookingTravelSetting?, preset: DeparturePreset = DeparturePreset.CUSTOM) {
+        editingDeparture = setting
+        departurePreset = preset
+        editorError = null
+        showDepartureEditor = true
     }
 
     if (Brand.isStudio) {
@@ -173,7 +225,9 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
             StudioScheduleState(
                 chargeLoading = chargeLoading, chargeEnabled = chargeEnabled, chargeStart = chargeStart, chargeEnd = chargeEnd,
                 keepCharging = keepCharging, chargeSaving = chargeSaving,
-                departuresLoading = depLoading, departures = departures,
+                departuresLoading = depLoading, departuresSaving = depSaving,
+                departureLimitReached = departureLimitReached, departures = departures,
+                showDepartures = equipment.supported,
             ),
             StudioScheduleActions(
                 onPickStart = { pickTime(ctx, chargeStart, withSeconds = false) { chargeStart = it } },
@@ -183,7 +237,8 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
                 onSaveCharge = { saveCharge() },
                 onToggleDeparture = { d, on -> toggleDeparture(d, on) },
                 onDeleteDeparture = { d -> deleteDeparture(d) },
-                onAddDeparture = { showAddDeparture = true },
+                onAddDeparture = { showDeparturePresets = true },
+                onEditDeparture = { openDepartureEditor(it) },
             ),
             modifier,
         )
@@ -228,26 +283,36 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
         }
 
         // ============================ DEPARTURE ============================
-        SectionHeader(stringResource(R.string.sched_departure_header))
-        CockpitCard {
-            Text(
-                stringResource(R.string.sched_departure_desc),
-                color = Brand.muted, fontSize = 12.sp,
-            )
-            if (depLoading) {
-                LoadingRow()
-            } else if (departures.isEmpty()) {
-                EmptyRow(stringResource(R.string.sched_no_departures))
-            } else {
-                departures.forEach { d ->
-                    DepartureRow(
-                        setting = d,
-                        onToggle = { on -> toggleDeparture(d, on) },
-                        onDelete = { deleteDeparture(d) },
-                    )
+        if (equipment.supported) {
+            SectionHeader(stringResource(R.string.sched_departure_header))
+            CockpitCard {
+                Text(
+                    stringResource(R.string.sched_departure_desc),
+                    color = Brand.muted, fontSize = 12.sp,
+                )
+                if (depLoading) {
+                    LoadingRow()
+                } else if (departures.isEmpty()) {
+                    EmptyRow(stringResource(R.string.sched_no_departures))
+                } else {
+                    departures.forEach { d ->
+                        DepartureRow(
+                            setting = d,
+                            enabled = !depSaving,
+                            onToggle = { on -> toggleDeparture(d, on) },
+                            onDelete = { deleteDeparture(d) },
+                            onEdit = { openDepartureEditor(d) },
+                        )
+                    }
                 }
+                if (departureLimitReached) {
+                    Text(stringResource(R.string.sched_departure_limit), color = Brand.muted, fontSize = 12.sp)
+                }
+                PrimaryButton(
+                    stringResource(R.string.sched_add_departure), Modifier.fillMaxWidth(),
+                    enabled = !depLoading && !depSaving && !departureLimitReached,
+                ) { showDeparturePresets = true }
             }
-            PrimaryButton(stringResource(R.string.sched_add_departure), Modifier.fillMaxWidth()) { showAddDeparture = true }
         }
 
         Text(
@@ -257,17 +322,56 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
         Spacer(Modifier.size(8.dp))
     }
 
-    if (showAddDeparture) {
-        AddDepartureSheet(
+    if (showDeparturePresets && equipment.supported) {
+        DeparturePresetPicker(equipment, onDismiss = { showDeparturePresets = false }) { preset ->
+            showDeparturePresets = false
+            openDepartureEditor(null, preset)
+        }
+    }
+
+    if (showDepartureEditor && equipment.supported) {
+        DepartureEditor(
             ctx = ctx,
-            onDismiss = { showAddDeparture = false },
-            onCreate = { setting ->
-                showAddDeparture = false
-                scope.launch {
-                    val r = deps.schedule.createDeparture(setting)
-                    when (r) {
-                        is CallResult.Ok -> { snackbar(ctx.getString(R.string.sched_departure_created)); reloadDepartures() }
-                        is CallResult.Err -> snackbar(ctx.getString(R.string.sched_create_failed, r.message))
+            existing = editingDeparture,
+            preset = departurePreset,
+            equipment = equipment,
+            saving = depSaving,
+            error = editorError,
+            onDismiss = { if (!depSaving) showDepartureEditor = false },
+            onSave = { setting ->
+                val editing = editingDeparture != null
+                if (!depLoading && !depSaving && (editing || departures.size < MAX_DEPARTURES) &&
+                    deps.config.current().vin == vin && deps.capabilities.state.value.forVehicle(vin).departure == equipment
+                ) {
+                    editorError = null
+                    depSaving = true
+                    scope.launch {
+                        try {
+                            val result = if (editing) {
+                                deps.schedule.updateDeparture(vin, setting)
+                            } else {
+                                deps.schedule.createDeparture(vin, setting)
+                            }
+                            when (result) {
+                                is CallResult.Ok -> {
+                                    showDepartureEditor = false
+                                    if (editing) {
+                                        val index = departures.indexOfFirst { it.btId == setting.btId }
+                                        if (index >= 0) departures[index] = setting
+                                        snackbar(ctx.getString(R.string.sched_departure_updated))
+                                    } else {
+                                        snackbar(ctx.getString(R.string.sched_departure_created))
+                                        reloadDepartures()
+                                    }
+                                }
+                                is CallResult.Err -> editorError = ctx.getString(
+                                    if (editing) R.string.sched_update_failed else R.string.sched_create_failed,
+                                    result.message,
+                                )
+                            }
+                        } finally {
+                            depSaving = false
+                        }
                     }
                 }
             },
@@ -285,8 +389,12 @@ internal class DepartureView(
     val time: String,
     /** Labels of the weekdays it repeats on, Monday first. Empty for a one-off plan. */
     val days: List<String>,
+    val recurring: Boolean,
     val batteryPreheat: Boolean,
-    val cabinPreheat: Boolean,
+    val climate: Boolean,
+    val ventilation: Boolean,
+    val heating: Boolean,
+    val steeringHeat: Boolean,
     val enabled: Boolean,
 )
 
@@ -295,16 +403,20 @@ internal fun departureView(setting: BookingTravelSetting): DepartureView {
     val dayLabels = dayLabels()
     val defaultName = stringResource(R.string.sched_departure_default)
     val noTime = stringResource(R.string.sched_time_none)
-    val activeDays = setting.cycleTimes.filter { it.sts == 1 }.map { it.day }.toSortedSet()
-    val rawTime = setting.cycleTimes.firstOrNull { it.sts == 1 }?.time
+    val activeTimes = setting.cycleTimes.filter { it.sts == 1 && it.day in 1..7 }
+    val rawTime = activeTimes.firstOrNull()?.time
         ?: setting.temporaryTime.ifBlank { "" }
     val time = if (rawTime.isBlank()) noTime else hhmm(rawTime)
     return DepartureView(
         name = setting.name.ifBlank { defaultName },
         time = time.take(5),
-        days = activeDays.map { dayLabels[(it - 1).coerceIn(0, 6)] },
+        days = activeTimes.map { it.day }.toSortedSet().map { dayLabels[it - 1] },
+        recurring = setting.isCycleDeparture,
         batteryPreheat = setting.preHeatSts == 1,
-        cabinPreheat = setting.csSetting?.sts == 1,
+        climate = setting.csSetting?.sts == 1,
+        ventilation = setting.ventiSettings.any { it.sts == 1 },
+        heating = setting.heatSettings.any { it.sts == 1 },
+        steeringHeat = setting.whlSetting?.sts == 1,
         enabled = setting.sts == 1,
     )
 }
@@ -312,8 +424,10 @@ internal fun departureView(setting: BookingTravelSetting): DepartureView {
 @Composable
 private fun DepartureRow(
     setting: BookingTravelSetting,
+    enabled: Boolean,
     onToggle: (Boolean) -> Unit,
     onDelete: () -> Unit,
+    onEdit: () -> Unit,
 ) {
     val v = departureView(setting)
     val preheatTag = stringResource(R.string.sched_preheat_tag)
@@ -327,56 +441,126 @@ private fun DepartureRow(
             Text(
                 listOfNotNull(
                     v.time,
-                    v.days.takeIf { it.isNotEmpty() }?.joinToString(""),
+                    if (v.days.isNotEmpty()) v.days.joinToString("")
+                    else stringResource(if (v.recurring) R.string.sched_cycle else R.string.sched_once),
+                    stringResource(R.string.vehicle_climate).takeIf { v.climate },
+                    stringResource(R.string.sched_seat_ventilation).takeIf { v.ventilation },
+                    stringResource(R.string.sched_seat_heating).takeIf { v.heating },
+                    stringResource(R.string.vehicle_wheel_heat).takeIf { v.steeringHeat },
                     preheatTag.takeIf { v.batteryPreheat },
                 ).joinToString(stringResource(R.string.sched_join_dot)),
                 color = Brand.muted, fontSize = 11.5.sp,
             )
         }
-        Switch(checked = v.enabled, onCheckedChange = onToggle, colors = brandSwitchColors(Brand.good))
-        Icon(
-            Icons.Filled.Delete, stringResource(R.string.sched_delete_cd), tint = Brand.faint,
-            modifier = Modifier.size(30.dp).clip(CircleShape).clickable(onClick = onDelete).padding(6.dp),
-        )
+        Switch(checked = v.enabled, onCheckedChange = onToggle, enabled = enabled, colors = brandSwitchColors(Brand.good))
+        IconButton(onClick = onEdit, enabled = enabled) {
+            Icon(Icons.Filled.Edit, stringResource(R.string.sched_edit_departure))
+        }
+        IconButton(onClick = onDelete, enabled = enabled) {
+            Icon(Icons.Filled.Delete, stringResource(R.string.sched_delete_cd))
+        }
     }
 }
 
 @Composable
-private fun AddDepartureSheet(
+private fun DepartureEditor(
     ctx: Context,
+    existing: BookingTravelSetting?,
+    preset: DeparturePreset,
+    equipment: DepartureCapabilities,
+    saving: Boolean,
+    error: String?,
     onDismiss: () -> Unit,
-    onCreate: (BookingTravelSetting) -> Unit,
+    onSave: (BookingTravelSetting) -> Unit,
 ) {
-    val defaultName = stringResource(R.string.sched_departure_default)
+    val defaultName = stringResource(if (preset == DeparturePreset.CUSTOM) R.string.sched_departure_default else preset.label)
     val dayLabels = dayLabels()
-    var name by remember { mutableStateOf(defaultName) }
-    var time by remember { mutableStateOf("08:00:00") }
-    val days = remember { mutableStateListOf<Int>() }
-    var preheat by remember { mutableStateOf(true) }
-    var cabin by remember { mutableStateOf(true) }
+    var name by remember { mutableStateOf(existing?.name ?: defaultName) }
+    var time by remember { mutableStateOf(existing?.departureTime?.toString() ?: "07:30") }
+    var cycle by remember { mutableStateOf(existing?.isCycleDeparture == true) }
+    val days = remember { mutableStateListOf<Int>().apply { addAll(existing?.departureDays.orEmpty()) } }
+    var comfort by remember(equipment) {
+        mutableStateOf(existing?.departureComfort(equipment) ?: preset.comfortFor(equipment))
+    }
 
-    // ---- the actions, shared by both looks ----
     val pickDepartureTime = { pickTime(ctx, time, withSeconds = true) { time = it } }
     val toggleDay: (Int) -> Unit = { d -> if (d in days) days.remove(d) else days.add(d) }
-    val create = { onCreate(newRecurringDeparture(name.ifBlank { defaultName }, time, days.toSet(), preheat, cabin)) }
+    val heatLocations = equipment.heatedSeats.map { it.location(equipment.rightHandDrive) }
+    val ventLocations = equipment.ventilatedSeats.map { it.location(equipment.rightHandDrive) }
+    val heating = comfort.heatingLevels.values.any { it > 0 } ||
+        existing?.heatSettings.orEmpty().any { it.sts == 1 && it.location !in heatLocations }
+    val ventilation = comfort.ventilationLevels.values.any { it > 0 } ||
+        existing?.ventiSettings.orEmpty().any { it.sts == 1 && it.location !in ventLocations }
+    val hasComfort = comfort.batteryMaintenance || comfort.climateEnabled || heating || ventilation ||
+        comfort.steeringHeat || (!equipment.steeringHeat && existing?.whlSetting?.sts == 1) ||
+        (!equipment.climate && existing?.csSetting?.sts == 1) || existing?.fragSetting?.sts == 1
+    val canSave = !saving && hasComfort && (!cycle || days.isNotEmpty())
+    val save = {
+        onSave(saveDepartureSchedule(
+            existing, name.ifBlank { defaultName }, LocalTime.parse(time), if (cycle) days.toSet() else emptySet(),
+            comfort, equipment,
+        ))
+    }
+    val title = stringResource(if (existing == null) R.string.sched_new_departure else R.string.sched_edit_departure)
+    val saveLabel = stringResource(when {
+        saving -> R.string.sched_saving
+        existing == null -> R.string.sched_create
+        else -> R.string.sched_save
+    })
+    val comfortFields: @Composable () -> Unit = {
+        if (equipment.climate) {
+            DepartureSwitch(stringResource(R.string.vehicle_climate), comfort.climateEnabled) {
+                comfort = comfort.copy(climateEnabled = it)
+            }
+            if (comfort.climateEnabled) {
+                Text(stringResource(R.string.sched_target_temp, comfort.temperature), fontSize = 13.sp)
+                Slider(
+                    value = comfort.temperature, onValueChange = { comfort = comfort.copy(temperature = it) },
+                    valueRange = MIN_DEPARTURE_TEMPERATURE..MAX_DEPARTURE_TEMPERATURE, steps = 23,
+                )
+            }
+        }
+        if (equipment.steeringHeat) {
+            DepartureSwitch(stringResource(R.string.vehicle_wheel_heat), comfort.steeringHeat) {
+                comfort = comfort.copy(steeringHeat = it)
+            }
+        }
+        DepartureSeatLevels(
+            title = stringResource(R.string.sched_seat_heating),
+            levels = comfort.heatingLevels,
+            blockedBy = stringResource(R.string.sched_disable_ventilation).takeIf { ventilation },
+            saving = saving,
+        ) { seat, level -> comfort = comfort.copy(heatingLevels = comfort.heatingLevels + (seat to level)) }
+        DepartureSeatLevels(
+            title = stringResource(R.string.sched_seat_ventilation),
+            levels = comfort.ventilationLevels,
+            blockedBy = stringResource(R.string.sched_disable_heating).takeIf { heating },
+            saving = saving,
+        ) { seat, level -> comfort = comfort.copy(ventilationLevels = comfort.ventilationLevels + (seat to level)) }
+        DepartureSwitch(stringResource(R.string.sched_battery_maintenance), comfort.batteryMaintenance) {
+            comfort = comfort.copy(batteryMaintenance = it)
+        }
+        if (!hasComfort) Text(stringResource(R.string.sched_pick_comfort), color = Brand.muted, fontSize = 12.sp)
+        error?.let { Text(it, color = Brand.crit, fontSize = 13.sp) }
+    }
 
     if (Brand.isStudio) {
-        StudioAddDepartureDialog(
+        StudioDepartureDialog(
+            title = title, saveLabel = saveLabel,
             name = name, onName = { name = it },
             time = time.take(5), onPickTime = pickDepartureTime,
-            dayLabels = dayLabels, days = days, onToggleDay = toggleDay,
-            cabin = cabin, onCabin = { cabin = it },
-            preheat = preheat, onPreheat = { preheat = it },
-            canCreate = days.isNotEmpty(), onCreate = create, onDismiss = onDismiss,
+            cycle = cycle, onCycle = { cycle = it }, dayLabels = dayLabels, days = days, onToggleDay = toggleDay,
+            comfortFields = comfortFields,
+            canSave = canSave, onSave = save, onDismiss = onDismiss,
         )
         return
     }
 
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.sched_new_departure)) },
+        title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 androidx.compose.material3.OutlinedTextField(
                     value = name, onValueChange = { name = it }, singleLine = true, label = { Text(stringResource(R.string.sched_name)) },
                 )
@@ -384,34 +568,86 @@ private fun AddDepartureSheet(
                     Text(stringResource(R.string.sched_departure_time), fontSize = 13.sp, modifier = Modifier.weight(1f))
                     TimeChip(time.take(5)) { pickDepartureTime() }
                 }
-                Text(stringResource(R.string.sched_repeat_on), color = Brand.muted, fontSize = 12.sp)
-                // FlowRow so all 7 days wrap onto a second line on narrow dialogs instead of clipping
-                // Sat/Sun off the right edge (they were unreachable in a plain Row).
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    // day is 1-based on the wire (1=Mon .. 7=Sun); dayLabels() is indexed day-1.
-                    for (d in 1..7) {
-                        val on = d in days
-                        SelectChip(dayLabels[d - 1], on) { toggleDay(d) }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.sched_cabin_preheat), fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    Switch(checked = cabin, onCheckedChange = { cabin = it }, colors = brandSwitchColors())
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.sched_battery_preheat), fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    Switch(checked = preheat, onCheckedChange = { preheat = it }, colors = brandSwitchColors())
+                DepartureRepeatPicker(cycle, { cycle = it }, dayLabels, days, toggleDay)
+                comfortFields()
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(enabled = canSave, onClick = save) { Text(saveLabel) }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text(stringResource(R.string.sched_cancel)) } },
+    )
+}
+
+private val DeparturePreset.label: Int
+    get() = when (this) {
+        DeparturePreset.SUMMER -> R.string.sched_summer_trip
+        DeparturePreset.WINTER -> R.string.sched_winter_trip
+        DeparturePreset.CUSTOM -> R.string.sched_custom_trip
+    }
+
+@Composable
+private fun DeparturePresetPicker(
+    equipment: DepartureCapabilities,
+    onDismiss: () -> Unit,
+    onChoice: (DeparturePreset) -> Unit,
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.sched_add_departure)) },
+        text = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (preset in DeparturePreset.entries.filter { it.availableOn(equipment) }) {
+                    StudioRow(stringResource(preset.label), onClick = { onChoice(preset) })
                 }
             }
         },
         confirmButton = {
-            androidx.compose.material3.TextButton(enabled = days.isNotEmpty(), onClick = { create() }) { Text(stringResource(R.string.sched_create)) }
+            androidx.compose.material3.TextButton(onClick = onDismiss) { Text(stringResource(R.string.sched_cancel)) }
         },
-        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text(stringResource(R.string.sched_cancel)) } },
     )
+}
+
+@Composable
+private fun DepartureSeatLevels(
+    title: String,
+    levels: Map<DepartureSeat, Int>,
+    blockedBy: String?,
+    saving: Boolean,
+    onLevel: (DepartureSeat, Int) -> Unit,
+) {
+    if (levels.isEmpty()) return
+    Text(title, fontWeight = FontWeight.SemiBold)
+    if (blockedBy != null) Text(blockedBy, color = Brand.muted, fontSize = 12.sp)
+    for ((seat, level) in levels.toSortedMap()) {
+        val label = when (seat) {
+            DepartureSeat.FRONT_LEFT -> R.string.sched_seat_front_left
+            DepartureSeat.FRONT_RIGHT -> R.string.sched_seat_front_right
+            DepartureSeat.REAR_LEFT -> R.string.sched_seat_rear_left
+            DepartureSeat.REAR_RIGHT -> R.string.sched_seat_rear_right
+            DepartureSeat.THIRD_LEFT -> R.string.sched_seat_third_left
+            DepartureSeat.THIRD_RIGHT -> R.string.sched_seat_third_right
+        }
+        Text(stringResource(label), fontSize = 13.sp)
+        StudioSegmented(
+            listOf(stringResource(R.string.sched_seat_off), "1", "2", "3"),
+            selected = level,
+            enabled = !saving && (blockedBy == null || level > 0),
+            onSelect = { if (it == 0 || blockedBy == null) onLevel(seat, it) },
+        )
+    }
+}
+
+@Composable
+private fun DepartureSwitch(label: String, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    if (Brand.isStudio) {
+        StudioSwitchRow(label, enabled, onCheckedChange = onChange)
+    } else {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Switch(checked = enabled, onCheckedChange = onChange, colors = brandSwitchColors())
+        }
+    }
 }
 
 // ---------------------------------------------------------------- small shared bits
@@ -448,108 +684,6 @@ private fun dayLabels(): List<String> = listOf(
     stringResource(R.string.sched_day_sun),
 )
 
-/**
- * Fallback `temporaryTime` (format "yyyy:MM:dd:HH:mm:ss"). The cloud rejects an EMPTY temporaryTime
- * ("单次出行时间不能为空"), so we always send one. We used the stock-looking far-future placeholder
- * "2099:12:12:08:00:00" here, which passed the cloud's non-empty check (returning a misleading
- * sessionId) but the CAR then refused every plan with FCM code 6074 "Time too close to departure time":
- * the car doesn't use a placeholder date, it falls back to the cycle `time` against TODAY, sees today's
- * time already passed, and rejects as past/imminent. So a recurring plan now computes a REAL next-
- * occurrence anchor ([nextDepartureAnchor]); this constant is only the last-resort fallback.
- */
-private const val TRAVEL_TEMP_PLACEHOLDER = "2099:12:12:08:00:00"
-
-/**
- * The next real occurrence datetime ("yyyy:MM:dd:HH:mm:ss") of the earliest [selectedDays] weekday at
- * [time] ("HH:mm[:ss]"), used as a recurring plan's `temporaryTime` first-departure anchor so the car
- * accepts it (fixes FCM 6074 "too close"). ISO weekdays: 1=Mon … 7=Sun (matches java.time.DayOfWeek).
- * If a day's time today has already passed, that day rolls to next week; we take the soonest across all
- * selected days. Empty selection falls back to tomorrow at [time].
- */
-private fun nextDepartureAnchor(selectedDays: Set<Int>, time: String): String {
-    val p = time.split(":")
-    val hh = (p.getOrNull(0)?.toIntOrNull() ?: 8).coerceIn(0, 23)
-    val mm = (p.getOrNull(1)?.toIntOrNull() ?: 0).coerceIn(0, 59)
-    val now = java.time.LocalDateTime.now()
-    val days = selectedDays.filter { it in 1..7 }
-    val candidates = days.map { d ->
-        var c = now.toLocalDate()
-            .with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.of(d)))
-            .atTime(hh, mm)
-        if (!c.isAfter(now)) c = c.plusWeeks(1) // today's slot already passed -> next week
-        c
-    }
-    val t = candidates.minOrNull() ?: now.plusDays(1).withHour(hh).withMinute(mm).withSecond(0)
-    return "%04d:%02d:%02d:%02d:%02d:00".format(t.year, t.monthValue, t.dayOfMonth, t.hour, t.minute)
-}
-
-/** Stock seat-heat/venti location codes (HeatSetting/VentiSetting.location):
- *  heat = FL/FR/RL/RR = {1,2,3,5}; venti (front only) = {1,2}. */
-private val HEAT_LOCATIONS = intArrayOf(1, 2, 3, 5)
-private val VENTI_LOCATIONS = intArrayOf(1, 2)
-
-/**
- * Build a byte-valid RECURRING booking-travel entry.
- *
- * The car validates the FULL nested object: `temporaryTime`, `ventiSettings`, `heatSettings` and
- * `whlSetting` must all be present (a 400 code 000002 lists them "cannot be empty" otherwise), and
- * `btId` must be >= 1 on create. Because ApiClient serializes with `encodeDefaults=false`, empty
- * lists / null blocks are DROPPED from the JSON — so we populate every required block with real,
- * disabled (sts=0) entries so they actually serialize. Only `fragSetting` is optional (omitted).
- *
- * A full 7-day `cycleTimes` array (day 1..7) is sent with sts=1 for the picked days and sts=0 for the
- * rest, mirroring the stock builder that emits a complete week.
- */
-private fun newRecurringDeparture(
-    name: String,
-    time: String,            // "HH:mm:00"
-    selectedDays: Set<Int>,  // 1..7 (1=Mon .. 7=Sun)
-    preheat: Boolean,
-    cabin: Boolean,
-): BookingTravelSetting = BookingTravelSetting(
-    btId = 1,                // >= 1 required on create (stock default is 1; server assigns the real id)
-    // Caller guarantees a non-blank (already-localized) name; trim only.
-    name = name.trim(),
-    sts = 1,
-    displaySts = 1,
-    bookingType = 1,         // 1 = recurring (uses cycleTimes); 0 = one-off (requires a real temporaryTime)
-    // A REAL future anchor, not a placeholder: the car rejects a placeholder date with FCM 6074
-    // "too close to departure time" (see [TRAVEL_TEMP_PLACEHOLDER]).
-    temporaryTime = nextDepartureAnchor(selectedDays, time),
-    // day is 1-based (1..7) on the wire — confirmed in the live trace (NOT 0..6).
-    cycleTimes = (1..7).map { CycleTime(day = it, sts = if (it in selectedDays) 1 else 0, time = time) },
-    preHeatSts = if (preheat) 1 else 0,
-    // Always send csSetting; temp is a one-decimal String on the wire ("22.0"); sts drives on/off.
-    csSetting = TravelClimateSetting(duration = 10, sts = if (cabin) 1 else 0, temp = "22.0"),
-    // Required non-empty blocks, all disabled (the UI doesn't expose per-seat/wheel yet).
-    ventiSettings = VENTI_LOCATIONS.map { TravelSeatSetting(duration = 10, level = 1, location = it, sts = 0) },
-    heatSettings = HEAT_LOCATIONS.map { TravelSeatSetting(duration = 10, level = 1, location = it, sts = 0) },
-    whlSetting = TravelWheelSetting(duration = 10, level = 2, sts = 0),
-)
-
-/**
- * Ensure a setting read back from the car still satisfies the write-side validation before we
- * re-send it (edit/delete). Fills only MISSING required blocks (preserving any real per-seat/wheel
- * values the readback carried) and clamps `temporaryTime`/`btId`.
- */
-private fun BookingTravelSetting.sanitizedForWrite(): BookingTravelSetting = copy(
-    btId = if (btId < 1) 1 else btId,
-    // Recompute a REAL future anchor for a recurring plan so an edit/delete re-send isn't refused with
-    // FCM 6074 "too close" the way a stale/placeholder temporaryTime is (see [nextDepartureAnchor]).
-    temporaryTime = run {
-        val enabled = cycleTimes.filter { it.sts == 1 }
-        if (bookingType == 1 && enabled.isNotEmpty()) {
-            nextDepartureAnchor(enabled.map { it.day }.toSet(), enabled.first().time)
-        } else {
-            temporaryTime.ifBlank { TRAVEL_TEMP_PLACEHOLDER }
-        }
-    },
-    csSetting = csSetting ?: TravelClimateSetting(duration = 10, sts = 0, temp = "22.0"),
-    ventiSettings = ventiSettings.ifEmpty { VENTI_LOCATIONS.map { TravelSeatSetting(10, 1, it, 0) } },
-    heatSettings = heatSettings.ifEmpty { HEAT_LOCATIONS.map { TravelSeatSetting(10, 1, it, 0) } },
-    whlSetting = whlSetting ?: TravelWheelSetting(duration = 10, level = 2, sts = 0),
-)
-
 /** Extract "HH:mm" from either a CycleTime "HH:mm:ss" or a temporaryTime "yyyy:MM:dd:HH:mm:ss". */
 private fun hhmm(raw: String): String {
     val p = raw.split(":")
@@ -567,7 +701,7 @@ private fun pickTime(ctx: Context, initial: String, withSeconds: Boolean, onPick
     val m = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
     TimePickerDialog(
         ctx,
-        { _, hh, mm -> onPicked("%02d:%02d".format(hh, mm) + if (withSeconds) ":00" else "") },
+        { _, hh, mm -> onPicked(String.format(Locale.ROOT, "%02d:%02d", hh, mm) + if (withSeconds) ":00" else "") },
         h, m, true,
     ).show()
 }

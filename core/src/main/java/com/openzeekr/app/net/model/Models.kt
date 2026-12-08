@@ -199,9 +199,11 @@ data class TravelFragranceSetting(
 
 /**
  * A departure/booking-travel entry. Mirrors stock `BookingTravelSetting`. Field order matches the
- * stock bean's constructor. `btId` identifies an existing entry (0 = new). `sts` = 1 on / 0 off.
- * `temporaryTime` is a one-off departure ("HH:mm:00" / date-time); `cycleTimes` holds the recurring
- * weekly departures. `preHeatSts` toggles battery preheat. The climate/seat/wheel/fragrance blocks
+ * stock bean's constructor. `btId` identifies an existing entry. `sts` = 1 on / 0 off.
+ * `displaySts` is 0 for a deleted slot and 1 for a plan that belongs in the schedule list.
+ * `bookingType` is 1 for Once and 0 for Cycle. `temporaryTime` holds the departure date and time,
+ * and `cycleTimes` selects the weekdays for Cycle. `preHeatSts` toggles battery preheat.
+ * The climate/seat/wheel/fragrance blocks
  * are optional and drop out of the JSON when unused.
  */
 @Serializable
@@ -1186,6 +1188,7 @@ data class VehicleCapabilities(
      * never show a rear vent button the car lacks.
      */
     val rearSeatCoolConfirmed: Boolean = false,
+    val departure: DepartureCapabilities = DepartureCapabilities(),
 ) {
     private fun has(vararg keys: String): Boolean =
         !known || keys.any { k -> codes.any { it.contains(k, ignoreCase = true) } }
@@ -1292,6 +1295,7 @@ object VehicleCapabilityParse {
         return VehicleCapabilities(
             codes, sunroofConfirmed = sunroof, sunshadeConfirmed = sunshade, seatCoolConfirmed = seatCool,
             rearSeatCoolConfirmed = rearSeatCool,
+            departure = parseDepartureCapabilities(beans),
         )
     }
 }

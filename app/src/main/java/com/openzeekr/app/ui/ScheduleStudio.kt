@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -63,7 +64,10 @@ internal class StudioScheduleState(
     val keepCharging: Boolean,
     val chargeSaving: Boolean,
     val departuresLoading: Boolean,
+    val departuresSaving: Boolean,
+    val departureLimitReached: Boolean,
     val departures: List<BookingTravelSetting>,
+    val showDepartures: Boolean,
 )
 
 internal class StudioScheduleActions(
@@ -75,6 +79,7 @@ internal class StudioScheduleActions(
     val onToggleDeparture: (BookingTravelSetting, Boolean) -> Unit,
     val onDeleteDeparture: (BookingTravelSetting) -> Unit,
     val onAddDeparture: () -> Unit,
+    val onEditDeparture: (BookingTravelSetting) -> Unit,
 )
 
 @Composable
@@ -110,7 +115,7 @@ internal fun StudioSchedule(s: StudioScheduleState, a: StudioScheduleActions, mo
         }
 
         // Departure plans: one block per plan, then the way to add one.
-        StudioCard {
+        if (s.showDepartures) StudioCard {
             StudioCardTitle(stringResource(R.string.sched_departure_header), stringResource(R.string.sched_departure_desc))
             when {
                 s.departuresLoading -> StudioLoadingRow()
@@ -118,10 +123,18 @@ internal fun StudioSchedule(s: StudioScheduleState, a: StudioScheduleActions, mo
                     modifier = Modifier.padding(vertical = 4.dp))
                 else -> s.departures.forEach { d ->
                     StudioDivider()
-                    StudioDeparture(departureView(d), onToggle = { on -> a.onToggleDeparture(d, on) }, onDelete = { a.onDeleteDeparture(d) })
+                    StudioDeparture(
+                        departureView(d), enabled = !s.departuresSaving,
+                        onToggle = { on -> a.onToggleDeparture(d, on) }, onDelete = { a.onDeleteDeparture(d) },
+                        onEdit = { a.onEditDeparture(d) },
+                    )
                 }
             }
-            StudioButton(stringResource(R.string.sched_add_departure), Modifier.fillMaxWidth(), icon = Icons.Filled.Add, onClick = a.onAddDeparture)
+            if (s.departureLimitReached) Text(stringResource(R.string.sched_departure_limit), color = Brand.muted, fontSize = 12.sp)
+            StudioButton(
+                stringResource(R.string.sched_add_departure), Modifier.fillMaxWidth(), icon = Icons.Filled.Add,
+                enabled = !s.departuresLoading && !s.departuresSaving && !s.departureLimitReached, onClick = a.onAddDeparture,
+            )
         }
 
         StudioNote(stringResource(R.string.sched_awake_note), icon = Icons.Filled.Info)
@@ -131,32 +144,39 @@ internal fun StudioSchedule(s: StudioScheduleState, a: StudioScheduleActions, mo
 /** One departure plan: name over the time, its switch, the days it repeats on, what it warms up, and delete. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StudioDeparture(v: DepartureView, onToggle: (Boolean) -> Unit, onDelete: () -> Unit) {
+private fun StudioDeparture(v: DepartureView, enabled: Boolean, onToggle: (Boolean) -> Unit, onDelete: () -> Unit, onEdit: () -> Unit) {
     val warmUp = listOfNotNull(
-        stringResource(R.string.sched_cabin_preheat).takeIf { v.cabinPreheat },
-        stringResource(R.string.sched_battery_preheat).takeIf { v.batteryPreheat },
+        stringResource(R.string.vehicle_climate).takeIf { v.climate },
+        stringResource(R.string.sched_seat_ventilation).takeIf { v.ventilation },
+        stringResource(R.string.sched_seat_heating).takeIf { v.heating },
+        stringResource(R.string.vehicle_wheel_heat).takeIf { v.steeringHeat },
+        stringResource(R.string.sched_battery_maintenance).takeIf { v.batteryPreheat },
     ).joinToString(stringResource(R.string.sched_join_dot))
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // The name, the time and the switch are one control: a screen reader hears one switch.
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp))
-                .toggleable(value = v.enabled, role = Role.Switch, onValueChange = onToggle),
+                .toggleable(value = v.enabled, enabled = enabled, role = Role.Switch, onValueChange = onToggle),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(Modifier.weight(1f)) {
                 Text(v.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Brand.muted)
                 DisplayFigure(v.time, if (v.enabled) Brand.text else Brand.muted, 30.sp, 18.sp, Modifier.fillMaxWidth())
             }
-            Switch(checked = v.enabled, onCheckedChange = null, colors = brandSwitchColors())
+            Switch(checked = v.enabled, onCheckedChange = null, enabled = enabled, colors = brandSwitchColors())
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (v.days.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     v.days.forEach { StudioPill(it, if (v.enabled) Brand.accent else Brand.muted) }
+                } else {
+                    Text(stringResource(if (v.recurring) R.string.sched_cycle else R.string.sched_once),
+                        fontSize = 12.5.sp, color = Brand.muted)
                 }
                 if (warmUp.isNotEmpty()) Text(warmUp, fontSize = 12.5.sp, color = Brand.muted)
             }
-            StudioIconButton(Icons.Filled.DeleteOutline, stringResource(R.string.sched_delete_cd), tint = Brand.crit, onClick = onDelete)
+            StudioIconButton(Icons.Filled.Edit, stringResource(R.string.sched_edit_departure), enabled = enabled, onClick = onEdit)
+            StudioIconButton(Icons.Filled.DeleteOutline, stringResource(R.string.sched_delete_cd), tint = Brand.crit, enabled = enabled, onClick = onDelete)
         }
     }
 }
@@ -191,22 +211,22 @@ private fun StudioLoadingRow() {
 
 // ------------------------------------------------------------------------------------- new departure
 
-/** The "New departure" dialog in the Studio look. The state and the create call live in AddDepartureSheet. */
-@OptIn(ExperimentalLayoutApi::class)
+/** Studio layout for the shared departure editor. */
 @Composable
-internal fun StudioAddDepartureDialog(
+internal fun StudioDepartureDialog(
+    title: String, saveLabel: String,
     name: String, onName: (String) -> Unit,
     /** "HH:mm". */
     time: String, onPickTime: () -> Unit,
+    cycle: Boolean, onCycle: (Boolean) -> Unit,
     /** Indexed by day - 1 (day 1 = Monday). */
     dayLabels: List<String>, days: List<Int>, onToggleDay: (Int) -> Unit,
-    cabin: Boolean, onCabin: (Boolean) -> Unit,
-    preheat: Boolean, onPreheat: (Boolean) -> Unit,
-    canCreate: Boolean, onCreate: () -> Unit, onDismiss: () -> Unit,
+    comfortFields: @Composable () -> Unit,
+    canSave: Boolean, onSave: () -> Unit, onDismiss: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.sched_new_departure), fontFamily = Brand.display, fontWeight = FontWeight.SemiBold) },
+        title = { Text(title, fontFamily = Brand.display, fontWeight = FontWeight.SemiBold) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 StudioTextField(name, onName, stringResource(R.string.sched_name))
@@ -214,19 +234,14 @@ internal fun StudioAddDepartureDialog(
                     Text(time, fontFamily = Brand.display, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Brand.accent,
                         maxLines = 1, softWrap = false)
                 }
-                Text(stringResource(R.string.sched_repeat_on), fontSize = 12.5.sp, color = Brand.muted)
-                // Wraps onto a second line on a narrow dialog instead of pushing the weekend off the edge.
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (d in 1..7) DayToggle(dayLabels[d - 1], d in days) { onToggleDay(d) }
-                }
-                StudioSwitchRow(stringResource(R.string.sched_cabin_preheat), cabin, onCheckedChange = onCabin)
-                StudioSwitchRow(stringResource(R.string.sched_battery_preheat), preheat, onCheckedChange = onPreheat)
+                DepartureRepeatPicker(cycle, onCycle, dayLabels, days, onToggleDay)
+                comfortFields()
             }
         },
         confirmButton = {
-            TextButton(enabled = canCreate, onClick = onCreate,
+            TextButton(enabled = canSave, onClick = onSave,
                 colors = ButtonDefaults.textButtonColors(contentColor = Brand.accent, disabledContentColor = Brand.faint)) {
-                Text(stringResource(R.string.sched_create), fontWeight = FontWeight.SemiBold)
+                Text(saveLabel, fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {
@@ -235,6 +250,29 @@ internal fun StudioAddDepartureDialog(
             }
         },
     )
+}
+
+/** Both layouts share the Once/Cycle selector and the weekday picker. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun DepartureRepeatPicker(
+    cycle: Boolean,
+    onCycle: (Boolean) -> Unit,
+    dayLabels: List<String>,
+    days: List<Int>,
+    onToggleDay: (Int) -> Unit,
+) {
+    StudioSegmented(
+        listOf(stringResource(R.string.sched_once), stringResource(R.string.sched_cycle)),
+        selected = if (cycle) 1 else 0,
+        onSelect = { onCycle(it == 1) },
+    )
+    if (cycle) {
+        Text(stringResource(R.string.sched_repeat_on), fontSize = 12.5.sp, color = Brand.muted)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (day in 1..7) DayToggle(dayLabels[day - 1], day in days) { onToggleDay(day) }
+        }
+    }
 }
 
 /** One weekday of the repeat picker. On = an accent tint with its edge. */

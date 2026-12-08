@@ -2,33 +2,46 @@ package com.openzeekr.app.remote
 
 import com.openzeekr.app.net.model.VehicleCapabilities
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-/**
- * Caches the car's per-VIN supported-function set (fetched once — capabilities don't
- * change during a session). Observed by the UI to show/hide controls. Until loaded (or if
- * the fetch fails) it holds [VehicleCapabilities.UNKNOWN], whose flags all read true, so
- * the UI shows every control rather than hiding them ("fail open").
- */
+/** Keeps the last confirmed capabilities for each VIN during this app session. */
 class CapabilityHolder(
     private val control: RemoteControlRepository,
     private val scope: CoroutineScope,
+    private val activeVin: () -> String,
 ) {
-    private val _state = MutableStateFlow(VehicleCapabilities.UNKNOWN)
-    val state: StateFlow<VehicleCapabilities> = _state
+    data class Snapshot(val vin: String, val capabilities: VehicleCapabilities) {
+        fun forVehicle(vin: String) = if (this.vin == vin) capabilities else VehicleCapabilities.UNKNOWN
+    }
 
-    @Volatile private var loaded = false
+    private val _state = MutableStateFlow(Snapshot("", VehicleCapabilities.UNKNOWN))
+    val state: StateFlow<Snapshot> = _state
 
-    /** Fetch once. On failure, stays UNKNOWN and allows a later retry. */
+    private val confirmed = mutableMapOf<String, VehicleCapabilities>()
+    private var loadJob: Job? = null
+    private var loaded = false
+
+    /** Fetch once per selection and allow retry after a failed refresh. */
     fun ensureLoaded() {
-        if (loaded) return
-        loaded = true
-        scope.launch {
-            when (val r = control.capabilities()) {
+        val vin = activeVin()
+        if (_state.value.vin != vin) {
+            reload()
+            return
+        }
+        if (vin.isBlank() || loaded || loadJob?.isActive == true) return
+        loadJob = scope.launch {
+            val r = control.capabilities(vin)
+            ensureActive()
+            if (vin != activeVin()) return@launch
+            when (r) {
                 is CallResult.Ok -> if (r.value.known) {
-                    _state.value = r.value
+                    loaded = true
+                    confirmed[vin] = r.value
+                    _state.value = Snapshot(vin, r.value)
                     // Diagnostic: which fridge-related codes did THIS car report? Lets us tell a
                     // genuinely fridge-less car from a detection bug when the tile is missing.
                     val fridgeCodes = r.value.codes.filter {
@@ -52,8 +65,11 @@ class CapabilityHolder(
 
     /** Force a re-fetch — capabilities are per-VIN, so call this after switching the active car. */
     fun reload() {
+        loadJob?.cancel()
+        loadJob = null
         loaded = false
-        _state.value = VehicleCapabilities.UNKNOWN
+        val vin = activeVin()
+        _state.value = Snapshot(vin, confirmed[vin] ?: VehicleCapabilities.UNKNOWN)
         ensureLoaded()
     }
 }

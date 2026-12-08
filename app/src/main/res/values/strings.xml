@@ -255,6 +255,9 @@
     <string name="vehicle_deg" translatable="false">%1$s°</string>
     <string name="vehicle_state_parked">Parked</string>
     <string name="vehicle_state_on">On</string>
+    <string name="vehicle_climate_unknown">Unknown</string>
+    <string name="vehicle_climate_on_requested">On requested</string>
+    <string name="vehicle_climate_off_requested">Off requested</string>
     <string name="vehicle_climate_sub">Cabin %1$s · outside %2$s</string>
     <string name="vehicle_charge_limit_short">Limit %1$d%%</string>
     <string name="vehicle_charge_sub_port_open">Limit %1$d%% · port open</string>

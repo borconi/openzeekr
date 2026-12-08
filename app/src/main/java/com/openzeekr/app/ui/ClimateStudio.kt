@@ -54,7 +54,7 @@ import com.openzeekr.app.ui.theme.Brand
  * command stay in VehicleScreen's ClimateSheet, which feeds this the resolved state and takes back the taps.
  */
 
-internal class StudioSeat(val label: String, val control: SeatControl, val showCool: Boolean)
+internal class StudioSeat(val label: String, val control: SeatControl, val showHeat: Boolean, val showCool: Boolean)
 
 internal class StudioClimateState(
     /** Cabin and outside temperature in whole degrees, ready to show, or null when the car reports none. */
@@ -66,8 +66,11 @@ internal class StudioClimateState(
     val rapidCool: Boolean,
     val rapidHeat: Boolean,
     val ventOn: Boolean,
+    val ventStatus: String,
     val defrostOn: Boolean,
     val wheelHeatOn: Boolean,
+    val wheelHeatStatus: String,
+    val showWheelHeat: Boolean,
     val seats: List<StudioSeat>,
 )
 
@@ -126,13 +129,14 @@ internal fun StudioClimate(s: StudioClimateState, a: StudioClimateActions) {
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ToggleTile(stringResource(R.string.vehicle_ventilate), s.ventOn, Modifier.weight(1f), a.onVent) { tint ->
+            ToggleTile(stringResource(R.string.vehicle_ventilate), s.ventOn, Modifier.weight(1f), a.onVent, s.ventStatus) { tint ->
                 Icon(Icons.Filled.Air, null, tint = tint, modifier = Modifier.size(22.dp))
             }
             ToggleTile(stringResource(R.string.vehicle_defrost), s.defrostOn, Modifier.weight(1f), a.onDefrost) { tint ->
                 Icon(Icons.Filled.AcUnit, null, tint = tint, modifier = Modifier.size(22.dp))
             }
-            ToggleTile(stringResource(R.string.vehicle_wheel_heat), s.wheelHeatOn, Modifier.weight(1f), a.onWheelHeat) { tint ->
+            if (s.showWheelHeat) ToggleTile(stringResource(R.string.vehicle_wheel_heat), s.wheelHeatOn,
+                Modifier.weight(1f), a.onWheelHeat, s.wheelHeatStatus) { tint ->
                 Canvas(Modifier.size(22.dp)) {
                     val sw = 1.9.dp.toPx()
                     val r = size.minDimension / 2 - sw
@@ -145,13 +149,14 @@ internal fun StudioClimate(s: StudioClimateState, a: StudioClimateActions) {
             }
         }
 
-        Column(Modifier.fillMaxWidth().cardSurface().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val seats = s.seats.filter { it.showHeat || it.showCool }
+        if (seats.isNotEmpty()) Column(Modifier.fillMaxWidth().cardSurface().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                 Text(stringResource(R.string.vehicle_seats), fontFamily = Brand.display, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
                     color = Brand.text, modifier = Modifier.weight(1f))
                 Text(stringResource(R.string.vehicle_seats_hint), fontSize = 12.sp, color = Brand.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            s.seats.chunked(2).forEach { row ->
+            seats.chunked(2).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { seat -> SeatTile(seat, Modifier.weight(1f)) }
                     repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -186,17 +191,23 @@ private fun Preset(icon: ImageVector, label: String, active: Boolean, color: Col
 
 /** On/off tile: the strongest fill on the page when on. */
 @Composable
-private fun ToggleTile(label: String, active: Boolean, modifier: Modifier, onClick: () -> Unit, glyph: @Composable (Color) -> Unit) {
+private fun ToggleTile(
+    label: String, active: Boolean, modifier: Modifier, onClick: () -> Unit, status: String? = null,
+    glyph: @Composable (Color) -> Unit,
+) {
     val shape = RoundedCornerShape(18.dp)
     val tint = if (active) Brand.accent else Brand.text
     Column(
         modifier.heightIn(min = 72.dp).clip(shape).background(if (active) Brand.tint(Brand.accent) else Brand.surface)
             .border(1.dp, if (active) Brand.accent else Brand.cardBorder, shape)
-            .toggleable(value = active, role = Role.Switch) { onClick() }.padding(horizontal = 4.dp),
+            .toggleable(value = active, role = Role.Switch) { onClick() }
+            .semantics { if (status != null) stateDescription = status }
+            .padding(horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
     ) {
         glyph(tint)
         AutoSizeText(label, color = tint, maxFontSize = 12.5.sp, minFontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth())
+        if (status != null) AutoSizeText(status, color = Brand.muted, maxFontSize = 11.sp, minFontSize = 9.sp, modifier = Modifier.fillMaxWidth())
     }
 }
 
@@ -207,7 +218,7 @@ private fun SeatTile(seat: StudioSeat, modifier: Modifier) {
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(seat.label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        SeatLevelRow(Icons.Filled.Whatshot, stringResource(R.string.vehicle_seat_heat), seat.control.heat, Brand.energy, seat.control.cycleHeat)
+        if (seat.showHeat) SeatLevelRow(Icons.Filled.Whatshot, stringResource(R.string.vehicle_seat_heat), seat.control.heat, Brand.energy, seat.control.cycleHeat)
         // Ventilated seats only where the car has them.
         if (seat.showCool) SeatLevelRow(Icons.Filled.Air, stringResource(R.string.vehicle_label_vent), seat.control.cool, Brand.accent, seat.control.cycleCool)
     }
@@ -215,9 +226,9 @@ private fun SeatTile(seat: StudioSeat, modifier: Modifier) {
 
 /** One seat function: tap steps 1, 2, 3, off. The three bars show the level. */
 @Composable
-private fun SeatLevelRow(icon: ImageVector, label: String, level: Int, color: Color, onClick: () -> Unit) {
-    val tint = if (level > 0) color else Brand.muted
-    val levelText = if (level > 0) stringResource(R.string.vehicle_seat_level, level) else stringResource(R.string.vehicle_fridge_off)
+private fun SeatLevelRow(icon: ImageVector, label: String, level: Int?, color: Color, onClick: () -> Unit) {
+    val tint = if ((level ?: 0) > 0) color else Brand.muted
+    val levelText = climateLevelLabel(level)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
             .clickable(role = Role.Button, onClick = onClick).semantics { stateDescription = levelText },
@@ -228,7 +239,8 @@ private fun SeatLevelRow(icon: ImageVector, label: String, level: Int, color: Co
         AutoSizeText(label, color = tint, maxFontSize = 12.5.sp, minFontSize = 9.sp, fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Start, modifier = Modifier.weight(1f))
         Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            repeat(3) { i ->
+            if (level == null) Text(stringResource(R.string.vehicle_dash), color = Brand.muted)
+            else repeat(3) { i ->
                 Box(Modifier.size(width = 14.dp, height = 6.dp).clip(RoundedCornerShape(3.dp)).background(if (i < level) color else Brand.surface3))
             }
         }

@@ -19,7 +19,11 @@ import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
 import retrofit2.http.QueryMap
+import retrofit2.http.Tag
 import retrofit2.http.Url
+
+/** Associates requests with the vehicle selected when the operation started. */
+data class VehicleRequest(val vin: String)
 
 /**
  * The remote (cloud) API surface, reconstructed from the ECARX/Geely TSP
@@ -38,6 +42,7 @@ interface TspApi {
     @POST("ms-remote-control/v1.0/remoteControl/control")
     suspend fun sendControl(
         @Body body: RemoteControlRequest,
+        @Tag vehicle: VehicleRequest? = null,
     ): BaseResponse<RemoteControlResponse>
 
     // ---- charging control (serviceId RCS) — a SEPARATE service from ms-remote-control ----
@@ -98,7 +103,7 @@ interface TspApi {
 
     // ---- per-VIN supported functions (drive button visibility) ----
     @GET("ms-vehicle-capability/api/v1.0/vehicle/function/model/info")
-    suspend fun vehicleCapability(): BaseResponse<kotlinx.serialization.json.JsonElement>
+    suspend fun vehicleCapability(@Tag vehicle: VehicleRequest): BaseResponse<kotlinx.serialization.json.JsonElement>
 
     // ---- connectivity data-plan usage (the car's eSIM "traffic volume"). VIN via X-VIN header. ----
     @GET("ms-mno-service/api/v1.0/app/vehicle/data/usage/info")

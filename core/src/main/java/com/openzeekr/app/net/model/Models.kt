@@ -1186,6 +1186,7 @@ data class VehicleCapabilities(
      * never show a rear vent button the car lacks.
      */
     val rearSeatCoolConfirmed: Boolean = false,
+    val climateControls: ClimateCapabilities = ClimateCapabilities(),
 ) {
     private fun has(vararg keys: String): Boolean =
         !known || keys.any { k -> codes.any { it.contains(k, ignoreCase = true) } }
@@ -1291,6 +1292,7 @@ object VehicleCapabilityParse {
         }
         return VehicleCapabilities(
             codes, sunroofConfirmed = sunroof, sunshadeConfirmed = sunshade, seatCoolConfirmed = seatCool,
+            climateControls = ClimateCapabilities.parse(beans),
             rearSeatCoolConfirmed = rearSeatCool,
         )
     }
@@ -1383,6 +1385,8 @@ data class ClimateStatusVo(
     val rrVentDetail: String? = null,
     /** A/C target setpoint (°C) if the car reports it. */
     val crSetTemp: String? = null,
+    val steerWhlHeatingSts: String? = null,
+    val airBlowerActive: String? = null,
     val winStatusDriver: String? = null,
     val winStatusDriverRear: String? = null,
     val winStatusPassenger: String? = null,
@@ -1399,6 +1403,14 @@ data class ClimateStatusVo(
     /** A/C running — preClimateActive is the authoritative on/off flag. */
     val acOn: Boolean get() = preClimateActive == true
     val defrostOn: Boolean get() = defrost == "1"
+    val steeringHeatOn: Boolean? get() = climateSwitchState(steerWhlHeatingSts)
+    val cabinVentilationOn: Boolean? get() = climateSwitchState(airBlowerActive)
+
+    private fun climateSwitchState(reading: String?): Boolean? = when (reading?.trim()) {
+        "1" -> true
+        "0", "2" -> false
+        else -> null
+    }
     /** Any seat heater on (level > 0 on any seat). */
     val seatHeatOn: Boolean get() = listOf(drvHeatSts, passHeatingSts, rlHeatingSts, rrHeatingSts)
         .any { (it?.toIntOrNull() ?: 0) > 0 }
@@ -1630,6 +1642,8 @@ object VehicleStatus {
                             rlVentDetail = c.str("rlVentDetail"),
                             rrVentDetail = c.str("rrVentDetail"),
                             crSetTemp = c.str("crSetTemp"),
+                            steerWhlHeatingSts = c.str("steerWhlHeatingSts"),
+                            airBlowerActive = c.str("airBlowerActive"),
                             winStatusDriver = c.str("winStatusDriver"),
                             winStatusDriverRear = c.str("winStatusDriverRear"),
                             winStatusPassenger = c.str("winStatusPassenger"),

@@ -49,9 +49,9 @@ import com.openzeekr.app.Deps
 import com.openzeekr.app.R
 import com.openzeekr.app.net.model.BookingTravelSetting
 import com.openzeekr.app.net.model.DepartureCapabilities
-import com.openzeekr.app.net.model.DepartureComfort
+import com.openzeekr.app.net.model.DeparturePreset
 import com.openzeekr.app.net.model.DepartureSeat
-import com.openzeekr.app.net.model.DEFAULT_DEPARTURE_TEMPERATURE
+import com.openzeekr.app.net.model.departureComfort
 import com.openzeekr.app.net.model.MAX_DEPARTURE_TEMPERATURE
 import com.openzeekr.app.net.model.MIN_DEPARTURE_TEMPERATURE
 import com.openzeekr.app.net.model.departureDays
@@ -108,6 +108,8 @@ private fun VehicleSchedule(deps: Deps, vin: String, snackbar: (String) -> Unit,
     var depLoading by remember { mutableStateOf(true) }
     var depSaving by remember { mutableStateOf(false) }
     var showDepartureEditor by remember { mutableStateOf(false) }
+    var showDeparturePresets by remember { mutableStateOf(false) }
+    var departurePreset by remember { mutableStateOf(DeparturePreset.CUSTOM) }
     var editingDeparture by remember { mutableStateOf<BookingTravelSetting?>(null) }
     var editorError by remember { mutableStateOf<String?>(null) }
     val departureLimitReached = departures.size >= MAX_DEPARTURES
@@ -210,8 +212,9 @@ private fun VehicleSchedule(deps: Deps, vin: String, snackbar: (String) -> Unit,
         }
     }
 
-    fun openDepartureEditor(setting: BookingTravelSetting?) {
+    fun openDepartureEditor(setting: BookingTravelSetting?, preset: DeparturePreset = DeparturePreset.CUSTOM) {
         editingDeparture = setting
+        departurePreset = preset
         editorError = null
         showDepartureEditor = true
     }
@@ -234,7 +237,7 @@ private fun VehicleSchedule(deps: Deps, vin: String, snackbar: (String) -> Unit,
                 onSaveCharge = { saveCharge() },
                 onToggleDeparture = { d, on -> toggleDeparture(d, on) },
                 onDeleteDeparture = { d -> deleteDeparture(d) },
-                onAddDeparture = { openDepartureEditor(null) },
+                onAddDeparture = { showDeparturePresets = true },
                 onEditDeparture = { openDepartureEditor(it) },
             ),
             modifier,
@@ -308,7 +311,7 @@ private fun VehicleSchedule(deps: Deps, vin: String, snackbar: (String) -> Unit,
                 PrimaryButton(
                     stringResource(R.string.sched_add_departure), Modifier.fillMaxWidth(),
                     enabled = !depLoading && !depSaving && !departureLimitReached,
-                ) { openDepartureEditor(null) }
+                ) { showDeparturePresets = true }
             }
         }
 
@@ -319,10 +322,18 @@ private fun VehicleSchedule(deps: Deps, vin: String, snackbar: (String) -> Unit,
         Spacer(Modifier.size(8.dp))
     }
 
+    if (showDeparturePresets && equipment.supported) {
+        DeparturePresetPicker(equipment, onDismiss = { showDeparturePresets = false }) { preset ->
+            showDeparturePresets = false
+            openDepartureEditor(null, preset)
+        }
+    }
+
     if (showDepartureEditor && equipment.supported) {
         DepartureEditor(
             ctx = ctx,
             existing = editingDeparture,
+            preset = departurePreset,
             equipment = equipment,
             saving = depSaving,
             error = editorError,
@@ -382,6 +393,8 @@ internal class DepartureView(
     val batteryPreheat: Boolean,
     val climate: Boolean,
     val ventilation: Boolean,
+    val heating: Boolean,
+    val steeringHeat: Boolean,
     val enabled: Boolean,
 )
 
@@ -402,6 +415,8 @@ internal fun departureView(setting: BookingTravelSetting): DepartureView {
         batteryPreheat = setting.preHeatSts == 1,
         climate = setting.csSetting?.sts == 1,
         ventilation = setting.ventiSettings.any { it.sts == 1 },
+        heating = setting.heatSettings.any { it.sts == 1 },
+        steeringHeat = setting.whlSetting?.sts == 1,
         enabled = setting.sts == 1,
     )
 }
@@ -430,6 +445,8 @@ private fun DepartureRow(
                     else stringResource(if (v.recurring) R.string.sched_cycle else R.string.sched_once),
                     stringResource(R.string.vehicle_climate).takeIf { v.climate },
                     stringResource(R.string.sched_seat_ventilation).takeIf { v.ventilation },
+                    stringResource(R.string.sched_seat_heating).takeIf { v.heating },
+                    stringResource(R.string.vehicle_wheel_heat).takeIf { v.steeringHeat },
                     preheatTag.takeIf { v.batteryPreheat },
                 ).joinToString(stringResource(R.string.sched_join_dot)),
                 color = Brand.muted, fontSize = 11.5.sp,
@@ -449,45 +466,39 @@ private fun DepartureRow(
 private fun DepartureEditor(
     ctx: Context,
     existing: BookingTravelSetting?,
+    preset: DeparturePreset,
     equipment: DepartureCapabilities,
     saving: Boolean,
     error: String?,
     onDismiss: () -> Unit,
     onSave: (BookingTravelSetting) -> Unit,
 ) {
-    val defaultName = stringResource(R.string.sched_departure_default)
+    val defaultName = stringResource(if (preset == DeparturePreset.CUSTOM) R.string.sched_departure_default else preset.label)
     val dayLabels = dayLabels()
     var name by remember { mutableStateOf(existing?.name ?: defaultName) }
     var time by remember { mutableStateOf(existing?.departureTime?.toString() ?: "07:30") }
     var cycle by remember { mutableStateOf(existing?.isCycleDeparture == true) }
     val days = remember { mutableStateListOf<Int>().apply { addAll(existing?.departureDays.orEmpty()) } }
-    var batteryMaintenance by remember { mutableStateOf(existing?.preHeatSts == 1) }
-    var climate by remember { mutableStateOf(existing?.csSetting?.sts == 1) }
-    var temperature by remember {
-        mutableStateOf(existing?.csSetting?.temp?.toFloatOrNull()
-            ?.takeIf { it in MIN_DEPARTURE_TEMPERATURE..MAX_DEPARTURE_TEMPERATURE } ?: DEFAULT_DEPARTURE_TEMPERATURE)
-    }
-    var ventilationLevels by remember(equipment) {
-        mutableStateOf(equipment.ventilatedSeats.associateWith { seat ->
-            existing?.ventiSettings?.firstOrNull {
-                it.location == seat.location(equipment.rightHandDrive) && it.sts == 1
-            }?.level?.takeIf { it in 1..3 } ?: 0
-        })
+    var comfort by remember(equipment) {
+        mutableStateOf(existing?.departureComfort(equipment) ?: preset.comfortFor(equipment))
     }
 
-    // ---- the actions, shared by both looks ----
     val pickDepartureTime = { pickTime(ctx, time, withSeconds = true) { time = it } }
     val toggleDay: (Int) -> Unit = { d -> if (d in days) days.remove(d) else days.add(d) }
-    val editableLocations = equipment.ventilatedSeats.map { it.location(equipment.rightHandDrive) }
-    val hasComfort = batteryMaintenance || climate || ventilationLevels.values.any { it > 0 } ||
-        existing?.heatSettings.orEmpty().any { it.sts == 1 } || existing?.whlSetting?.sts == 1 ||
-        existing?.fragSetting?.sts == 1 ||
-        existing?.ventiSettings.orEmpty().any { it.sts == 1 && it.location !in editableLocations }
+    val heatLocations = equipment.heatedSeats.map { it.location(equipment.rightHandDrive) }
+    val ventLocations = equipment.ventilatedSeats.map { it.location(equipment.rightHandDrive) }
+    val heating = comfort.heatingLevels.values.any { it > 0 } ||
+        existing?.heatSettings.orEmpty().any { it.sts == 1 && it.location !in heatLocations }
+    val ventilation = comfort.ventilationLevels.values.any { it > 0 } ||
+        existing?.ventiSettings.orEmpty().any { it.sts == 1 && it.location !in ventLocations }
+    val hasComfort = comfort.batteryMaintenance || comfort.climateEnabled || heating || ventilation ||
+        comfort.steeringHeat || (!equipment.steeringHeat && existing?.whlSetting?.sts == 1) ||
+        (!equipment.climate && existing?.csSetting?.sts == 1) || existing?.fragSetting?.sts == 1
     val canSave = !saving && hasComfort && (!cycle || days.isNotEmpty())
     val save = {
         onSave(saveDepartureSchedule(
             existing, name.ifBlank { defaultName }, LocalTime.parse(time), if (cycle) days.toSet() else emptySet(),
-            DepartureComfort(climate, temperature, ventilationLevels, batteryMaintenance), equipment,
+            comfort, equipment,
         ))
     }
     val title = stringResource(if (existing == null) R.string.sched_new_departure else R.string.sched_edit_departure)
@@ -498,33 +509,37 @@ private fun DepartureEditor(
     })
     val comfortFields: @Composable () -> Unit = {
         if (equipment.climate) {
-            DepartureSwitch(stringResource(R.string.vehicle_climate), climate) { climate = it }
-            if (climate) {
-                Text(stringResource(R.string.sched_target_temp, temperature), fontSize = 13.sp)
+            DepartureSwitch(stringResource(R.string.vehicle_climate), comfort.climateEnabled) {
+                comfort = comfort.copy(climateEnabled = it)
+            }
+            if (comfort.climateEnabled) {
+                Text(stringResource(R.string.sched_target_temp, comfort.temperature), fontSize = 13.sp)
                 Slider(
-                    value = temperature, onValueChange = { temperature = it },
+                    value = comfort.temperature, onValueChange = { comfort = comfort.copy(temperature = it) },
                     valueRange = MIN_DEPARTURE_TEMPERATURE..MAX_DEPARTURE_TEMPERATURE, steps = 23,
                 )
             }
         }
-        if (equipment.ventilatedSeats.isNotEmpty()) {
-            Text(stringResource(R.string.sched_seat_ventilation), fontWeight = FontWeight.SemiBold)
-            for (seat in equipment.ventilatedSeats.sorted()) {
-                val label = when (seat) {
-                    DepartureSeat.FRONT_LEFT -> R.string.sched_seat_front_left
-                    DepartureSeat.FRONT_RIGHT -> R.string.sched_seat_front_right
-                    DepartureSeat.REAR_LEFT -> R.string.sched_seat_rear_left
-                    DepartureSeat.REAR_RIGHT -> R.string.sched_seat_rear_right
-                }
-                Text(stringResource(label), fontSize = 13.sp)
-                StudioSegmented(
-                    listOf(stringResource(R.string.sched_seat_off), "1", "2", "3"),
-                    selected = ventilationLevels.getValue(seat),
-                    onSelect = { ventilationLevels = ventilationLevels + (seat to it) },
-                )
+        if (equipment.steeringHeat) {
+            DepartureSwitch(stringResource(R.string.vehicle_wheel_heat), comfort.steeringHeat) {
+                comfort = comfort.copy(steeringHeat = it)
             }
         }
-        DepartureSwitch(stringResource(R.string.sched_battery_maintenance), batteryMaintenance) { batteryMaintenance = it }
+        DepartureSeatLevels(
+            title = stringResource(R.string.sched_seat_heating),
+            levels = comfort.heatingLevels,
+            blockedBy = stringResource(R.string.sched_disable_ventilation).takeIf { ventilation },
+            saving = saving,
+        ) { seat, level -> comfort = comfort.copy(heatingLevels = comfort.heatingLevels + (seat to level)) }
+        DepartureSeatLevels(
+            title = stringResource(R.string.sched_seat_ventilation),
+            levels = comfort.ventilationLevels,
+            blockedBy = stringResource(R.string.sched_disable_heating).takeIf { heating },
+            saving = saving,
+        ) { seat, level -> comfort = comfort.copy(ventilationLevels = comfort.ventilationLevels + (seat to level)) }
+        DepartureSwitch(stringResource(R.string.sched_battery_maintenance), comfort.batteryMaintenance) {
+            comfort = comfort.copy(batteryMaintenance = it)
+        }
         if (!hasComfort) Text(stringResource(R.string.sched_pick_comfort), color = Brand.muted, fontSize = 12.sp)
         error?.let { Text(it, color = Brand.crit, fontSize = 13.sp) }
     }
@@ -562,6 +577,65 @@ private fun DepartureEditor(
         },
         dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text(stringResource(R.string.sched_cancel)) } },
     )
+}
+
+private val DeparturePreset.label: Int
+    get() = when (this) {
+        DeparturePreset.SUMMER -> R.string.sched_summer_trip
+        DeparturePreset.WINTER -> R.string.sched_winter_trip
+        DeparturePreset.CUSTOM -> R.string.sched_custom_trip
+    }
+
+@Composable
+private fun DeparturePresetPicker(
+    equipment: DepartureCapabilities,
+    onDismiss: () -> Unit,
+    onChoice: (DeparturePreset) -> Unit,
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.sched_add_departure)) },
+        text = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (preset in DeparturePreset.entries.filter { it.availableOn(equipment) }) {
+                    StudioRow(stringResource(preset.label), onClick = { onChoice(preset) })
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) { Text(stringResource(R.string.sched_cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun DepartureSeatLevels(
+    title: String,
+    levels: Map<DepartureSeat, Int>,
+    blockedBy: String?,
+    saving: Boolean,
+    onLevel: (DepartureSeat, Int) -> Unit,
+) {
+    if (levels.isEmpty()) return
+    Text(title, fontWeight = FontWeight.SemiBold)
+    if (blockedBy != null) Text(blockedBy, color = Brand.muted, fontSize = 12.sp)
+    for ((seat, level) in levels.toSortedMap()) {
+        val label = when (seat) {
+            DepartureSeat.FRONT_LEFT -> R.string.sched_seat_front_left
+            DepartureSeat.FRONT_RIGHT -> R.string.sched_seat_front_right
+            DepartureSeat.REAR_LEFT -> R.string.sched_seat_rear_left
+            DepartureSeat.REAR_RIGHT -> R.string.sched_seat_rear_right
+            DepartureSeat.THIRD_LEFT -> R.string.sched_seat_third_left
+            DepartureSeat.THIRD_RIGHT -> R.string.sched_seat_third_right
+        }
+        Text(stringResource(label), fontSize = 13.sp)
+        StudioSegmented(
+            listOf(stringResource(R.string.sched_seat_off), "1", "2", "3"),
+            selected = level,
+            enabled = !saving && (blockedBy == null || level > 0),
+            onSelect = { if (it == 0 || blockedBy == null) onLevel(seat, it) },
+        )
+    }
 }
 
 @Composable

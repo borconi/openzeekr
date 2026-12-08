@@ -65,7 +65,10 @@ class DepartureScheduleTest {
         assertTrue(capabilities.supported)
         assertTrue(capabilities.climate)
         assertTrue(capabilities.rightHandDrive)
-        assertEquals(setOf(DepartureSeat.FRONT_LEFT, DepartureSeat.REAR_RIGHT), capabilities.ventilatedSeats)
+        assertEquals(
+            setOf(DepartureSeat.FRONT_LEFT, DepartureSeat.REAR_RIGHT, DepartureSeat.THIRD_LEFT),
+            capabilities.ventilatedSeats,
+        )
     }
 
     @Test
@@ -130,4 +133,81 @@ class DepartureScheduleTest {
         assertEquals(original.sts, updated.sts)
         assertEquals(1, updated.preHeatSts)
     }
+
+    @Test
+    fun heatingSupportUsesExplicitPositionsAndTheLegacyScheduleCapabilities() {
+        val explicit = VehicleCapabilityParse.parse(Json.parseToJsonElement(
+            """
+            [
+              {"functionCode":"C_ZAO_1"},
+              {"functionCode":"C_PAA_5_2"},
+              {"paramCode":"new_seat_heating_position","paramValueCode":"second_row_left"},
+              {"paramCode":"new_seat_heating_position","paramValueCode":"third_row_right"},
+              {"paramCode":"new_seat_heating_position","paramValueCode":"copilot_seat","paramValueUse":"N"},
+              {"functionCode":"remote_climate_control","paramCode":"control_device","paramValueCode":"steering_wheel_heating"}
+            ]
+            """,
+        )).departure
+        assertTrue(explicit.steeringHeat)
+        assertEquals(setOf(DepartureSeat.REAR_LEFT, DepartureSeat.THIRD_RIGHT), explicit.heatedSeats)
+        val legacy = VehicleCapabilityParse.parse(Json.parseToJsonElement(
+            """[{"functionCode":"C_ZAO_1"},{"functionCode":"C_PAA_5_2"},{"functionCode":"C_PAA_6"}]""",
+        )).departure
+        assertTrue(legacy.steeringHeat)
+        assertEquals(setOf(DepartureSeat.FRONT_RIGHT), legacy.heatedSeats)
+    }
+
+    @Test
+    fun seasonalPresetsRespectEquipmentAndLeaveBatteryMaintenanceOff() {
+        val equipment = DepartureCapabilities(
+            supported = true,
+            climate = true,
+            ventilatedSeats = setOf(DepartureSeat.FRONT_RIGHT),
+            heatedSeats = setOf(DepartureSeat.FRONT_LEFT, DepartureSeat.THIRD_RIGHT),
+            steeringHeat = true,
+            rightHandDrive = true,
+        )
+        val summer = DeparturePreset.SUMMER.comfortFor(equipment)
+        val winter = DeparturePreset.WINTER.comfortFor(equipment)
+        val custom = DeparturePreset.CUSTOM.comfortFor(equipment)
+        assertTrue(summer.climateEnabled)
+        assertEquals(22.5f, summer.temperature)
+        assertEquals(mapOf(DepartureSeat.FRONT_RIGHT to 3), summer.ventilationLevels)
+        assertFalse(summer.steeringHeat)
+        assertEquals(22.5f, winter.temperature)
+        assertEquals(mapOf(DepartureSeat.FRONT_LEFT to 3, DepartureSeat.THIRD_RIGHT to 3), winter.heatingLevels)
+        assertTrue(winter.steeringHeat)
+        assertFalse(winter.batteryMaintenance)
+        assertFalse(custom.climateEnabled)
+        assertTrue(custom.heatingLevels.values.all { it == 0 })
+        assertFalse(DeparturePreset.SUMMER.availableOn(DepartureCapabilities()))
+        assertFalse(DeparturePreset.WINTER.availableOn(DepartureCapabilities()))
+        assertTrue(DeparturePreset.CUSTOM.availableOn(DepartureCapabilities()))
+    }
+
+    @Test
+    fun winterPayloadRoundTripsItsPreferredSeatsAndSteeringWheel() {
+        val equipment = DepartureCapabilities(
+            supported = true, climate = true, rightHandDrive = true,
+            heatedSeats = setOf(DepartureSeat.FRONT_LEFT, DepartureSeat.THIRD_RIGHT),
+            steeringHeat = true,
+        )
+        val winter = DeparturePreset.WINTER.comfortFor(equipment)
+        val saved = saveDepartureSchedule(null, "Winter trip", time, emptySet(), winter, equipment, mondayMorning)
+
+        assertEquals(TravelClimateSetting(10, 1, "22.5"), saved.csSetting)
+        assertEquals(listOf(TravelSeatSetting(10, 3, 2, 1), TravelSeatSetting(10, 3, 8, 1)), saved.heatSettings)
+        assertEquals(TravelWheelSetting(10, 2, 1), saved.whlSetting)
+        assertEquals(winter, saved.departureComfort(equipment))
+
+        val off = saved.departureComfort(equipment).copy(
+            heatingLevels = mapOf(DepartureSeat.FRONT_LEFT to 2, DepartureSeat.THIRD_RIGHT to 0),
+            steeringHeat = false,
+        )
+        val edited = saveDepartureSchedule(saved, "Winter trip", time, emptySet(), off, equipment, mondayMorning)
+        assertEquals(listOf(TravelSeatSetting(10, 2, 2, 1), TravelSeatSetting(10, 10, 8, 0)), edited.heatSettings)
+        assertEquals(TravelWheelSetting(10, 2, 0), edited.whlSetting)
+        assertEquals(off, edited.departureComfort(equipment))
+    }
+
 }

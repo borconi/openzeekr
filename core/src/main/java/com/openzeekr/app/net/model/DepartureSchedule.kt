@@ -1,5 +1,8 @@
 package com.openzeekr.app.net.model
 
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import java.time.DayOfWeek
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -20,7 +23,12 @@ const val MIN_DEPARTURE_TEMPERATURE = 16.0f
 const val MAX_DEPARTURE_TEMPERATURE = 28.0f
 
 enum class DepartureSeat(val leftHandDriveLocation: Int, val rightHandDriveLocation: Int) {
-    FRONT_LEFT(1, 2), FRONT_RIGHT(2, 1), REAR_LEFT(3, 3), REAR_RIGHT(5, 5);
+    FRONT_LEFT(1, 2),
+    FRONT_RIGHT(2, 1),
+    REAR_LEFT(3, 3),
+    REAR_RIGHT(5, 5),
+    THIRD_LEFT(6, 6),
+    THIRD_RIGHT(8, 8);
 
     fun location(rightHandDrive: Boolean) = if (rightHandDrive) rightHandDriveLocation else leftHandDriveLocation
 }
@@ -30,6 +38,8 @@ data class DepartureCapabilities(
     val climate: Boolean = false,
     val ventilatedSeats: Set<DepartureSeat> = emptySet(),
     val rightHandDrive: Boolean = false,
+    val heatedSeats: Set<DepartureSeat> = emptySet(),
+    val steeringHeat: Boolean = false,
 )
 
 data class DepartureComfort(
@@ -37,7 +47,87 @@ data class DepartureComfort(
     val temperature: Float,
     val ventilationLevels: Map<DepartureSeat, Int>,
     val batteryMaintenance: Boolean,
+    val heatingLevels: Map<DepartureSeat, Int> = emptyMap(),
+    val steeringHeat: Boolean = false,
 )
+
+enum class DeparturePreset {
+    SUMMER, WINTER, CUSTOM;
+
+    fun availableOn(equipment: DepartureCapabilities): Boolean = when (this) {
+        SUMMER -> equipment.climate || equipment.ventilatedSeats.isNotEmpty()
+        WINTER -> equipment.climate || equipment.heatedSeats.isNotEmpty() || equipment.steeringHeat
+        CUSTOM -> true
+    }
+
+    fun comfortFor(equipment: DepartureCapabilities): DepartureComfort = DepartureComfort(
+        climateEnabled = this != CUSTOM && equipment.climate,
+        temperature = if (this == CUSTOM) DEFAULT_DEPARTURE_TEMPERATURE else 22.5f,
+        ventilationLevels = equipment.ventilatedSeats.associateWith { if (this == SUMMER) 3 else 0 },
+        batteryMaintenance = false,
+        heatingLevels = equipment.heatedSeats.associateWith { if (this == WINTER) 3 else 0 },
+        steeringHeat = this == WINTER && equipment.steeringHeat,
+    )
+}
+
+/** Read supported controls into the editor without assigning fallback levels to unknown seats. */
+fun BookingTravelSetting.departureComfort(equipment: DepartureCapabilities): DepartureComfort {
+    fun levels(seats: Set<DepartureSeat>, saved: List<TravelSeatSetting>) = seats.associateWith { seat ->
+        saved.firstOrNull { it.location == seat.location(equipment.rightHandDrive) && it.sts == 1 }
+            ?.level?.takeIf { it in 1..3 } ?: 0
+    }
+    return DepartureComfort(
+        climateEnabled = equipment.climate && csSetting?.sts == 1,
+        temperature = csSetting?.temp?.toFloatOrNull()
+            ?.takeIf { it in MIN_DEPARTURE_TEMPERATURE..MAX_DEPARTURE_TEMPERATURE } ?: DEFAULT_DEPARTURE_TEMPERATURE,
+        ventilationLevels = levels(equipment.ventilatedSeats, ventiSettings),
+        batteryMaintenance = preHeatSts == 1,
+        heatingLevels = levels(equipment.heatedSeats, heatSettings),
+        steeringHeat = equipment.steeringHeat && whlSetting?.sts == 1,
+    )
+}
+
+internal fun parseDepartureCapabilities(beans: List<JsonObject>): DepartureCapabilities {
+    fun JsonObject.field(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull?.trim()
+    val enabled = beans.filterNot { it.field("paramValueUse").equals("N", ignoreCase = true) }
+    val functions = enabled.mapNotNull { it.field("functionCode") }.toSet()
+    fun seats(current: String, legacy: String, functionPrefix: String): Set<DepartureSeat> {
+        val positionRows = beans.filter { it.field("paramCode") == current }
+            .ifEmpty { beans.filter { it.field("paramCode") == legacy } }
+        if (positionRows.isEmpty()) {
+            return DepartureSeat.entries.take(4).filterIndexed { index, _ ->
+                "${functionPrefix}_${index + 1}" in functions
+            }.toSet()
+        }
+        return positionRows.asSequence().filter { it in enabled }.mapNotNull { row ->
+            when (row.field("paramValueCode")) {
+                "main_driver_seat", "left_front" -> DepartureSeat.FRONT_LEFT
+                "copilot_seat", "right_front" -> DepartureSeat.FRONT_RIGHT
+                "second_row_left", "left_back" -> DepartureSeat.REAR_LEFT
+                "second_row_right", "right_back" -> DepartureSeat.REAR_RIGHT
+                "third_row_left" -> DepartureSeat.THIRD_LEFT
+                "third_row_right" -> DepartureSeat.THIRD_RIGHT
+                else -> null
+            }
+        }.toSet()
+    }
+    fun climateDevice(name: String): Boolean = name in functions || enabled.any { row ->
+        row.field("functionCode") in setOf("remote_climate_control", "remote_climate_control_25") &&
+            (row.field("paramCode") == name ||
+                (row.field("paramCode") == "control_device" && row.field("paramValueCode") == name))
+    }
+
+    return DepartureCapabilities(
+        supported = "C_ZAO_1" in functions,
+        climate = climateDevice("air_conditioner"),
+        ventilatedSeats = seats("new_seat_ventilation_position", "seat_ventilation_position", "C_PAA_2"),
+        rightHandDrive = enabled.any {
+            it.field("paramCode") == "Vehicle_Direction" && it.field("paramValueCode") == "Right_Rudder_Car"
+        },
+        heatedSeats = seats("new_seat_heating_position", "seat_heating_position", "C_PAA_5"),
+        steeringHeat = climateDevice("steering_wheel_heating") || "C_PAA_6" in functions,
+    )
+}
 
 // Older OpenZeekr builds used the Once code even when they sent active weekdays.
 val BookingTravelSetting.isCycleDeparture: Boolean
@@ -97,22 +187,43 @@ fun saveDepartureSchedule(
             temp = String.format(Locale.ROOT, "%.1f", comfort.temperature),
         )
     } else base.csSetting
-    val ventilation = if (equipment.ventilatedSeats.isEmpty()) base.ventiSettings else {
-        val locations = equipment.ventilatedSeats.map { it.location(equipment.rightHandDrive) }.toSet()
-        val preserved = existing?.ventiSettings.orEmpty().filterNot { it.location in locations }
-        preserved + equipment.ventilatedSeats.map { seat ->
-            val location = seat.location(equipment.rightHandDrive)
-            val level = comfort.ventilationLevels[seat] ?: 0
-            require(level in 0..3)
-            TravelSeatSetting(
-                duration = existing?.ventiSettings?.firstOrNull { it.location == location }?.duration ?: 10,
-                level = if (level == 0) 10 else level,
-                location = location,
-                sts = if (level == 0) 0 else 1,
-            )
-        }
+    val ventilation = updateDepartureSeats(
+        existing?.ventiSettings.orEmpty(), equipment.ventilatedSeats, equipment.rightHandDrive, comfort.ventilationLevels,
+    )
+    val heating = updateDepartureSeats(
+        existing?.heatSettings.orEmpty(), equipment.heatedSeats, equipment.rightHandDrive, comfort.heatingLevels,
+    )
+    val wheel = if (equipment.steeringHeat) {
+        TravelWheelSetting(
+            duration = base.whlSetting?.duration ?: 10,
+            level = base.whlSetting?.level ?: 2,
+            sts = if (comfort.steeringHeat) 1 else 0,
+        )
+    } else base.whlSetting
+    return base.copy(csSetting = climate, ventiSettings = ventilation, heatSettings = heating, whlSetting = wheel)
+        .prepareDepartureForWrite(now)
+}
+
+private fun updateDepartureSeats(
+    existing: List<TravelSeatSetting>,
+    seats: Set<DepartureSeat>,
+    rightHandDrive: Boolean,
+    levels: Map<DepartureSeat, Int>,
+): List<TravelSeatSetting> {
+    if (seats.isEmpty()) return existing
+    val locations = seats.map { it.location(rightHandDrive) }.toSet()
+    val preserved = existing.filterNot { it.location in locations }
+    return preserved + seats.sorted().map { seat ->
+        val location = seat.location(rightHandDrive)
+        val level = levels[seat] ?: 0
+        require(level in 0..3)
+        TravelSeatSetting(
+            duration = existing.firstOrNull { it.location == location }?.duration ?: 10,
+            level = if (level == 0) 10 else level,
+            location = location,
+            sts = if (level == 0) 0 else 1,
+        )
     }
-    return base.copy(csSetting = climate, ventiSettings = ventilation).prepareDepartureForWrite(now)
 }
 
 val BookingTravelSetting.departureDays: Set<Int>

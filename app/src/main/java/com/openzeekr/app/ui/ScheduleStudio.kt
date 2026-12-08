@@ -148,6 +148,8 @@ private fun StudioDeparture(v: DepartureView, enabled: Boolean, onToggle: (Boole
     val warmUp = listOfNotNull(
         stringResource(R.string.vehicle_climate).takeIf { v.climate },
         stringResource(R.string.sched_seat_ventilation).takeIf { v.ventilation },
+        stringResource(R.string.sched_seat_heating).takeIf { v.heating },
+        stringResource(R.string.vehicle_wheel_heat).takeIf { v.steeringHeat },
         stringResource(R.string.sched_battery_maintenance).takeIf { v.batteryPreheat },
     ).joinToString(stringResource(R.string.sched_join_dot))
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {

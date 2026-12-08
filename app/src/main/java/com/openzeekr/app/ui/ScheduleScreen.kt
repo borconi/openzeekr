@@ -133,7 +133,7 @@ private fun VehicleSchedule(deps: Deps, vin: String, snackbar: (String) -> Unit,
 
     suspend fun reloadDepartures() {
         depLoading = true
-        when (val r = deps.schedule.departures()) {
+        when (val r = deps.schedule.departures(vin)) {
             is CallResult.Ok -> { departures.clear(); departures.addAll(r.value) }
             is CallResult.Err -> snackbar(ctx.getString(R.string.sched_departures_load_failed, r.message))
         }
@@ -173,11 +173,11 @@ private fun VehicleSchedule(deps: Deps, vin: String, snackbar: (String) -> Unit,
         if (depLoading || depSaving || deps.config.current().vin != vin ||
             !deps.capabilities.state.value.forVehicle(vin).departure.supported
         ) return
-        val updated = d.copy(sts = if (on) 1 else 0)
+        val updated = d.copy(sts = if (on) 1 else 0).prepareDepartureForWrite()
         depSaving = true
         scope.launch {
             try {
-                when (val r = deps.schedule.updateDeparture(vin, updated.prepareDepartureForWrite())) {
+                when (val r = deps.schedule.updateDeparture(vin, updated)) {
                     is CallResult.Ok -> {
                         val index = departures.indexOfFirst { it.btId == d.btId }
                         if (index >= 0) departures[index] = updated

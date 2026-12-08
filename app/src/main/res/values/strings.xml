@@ -770,7 +770,7 @@
     <string name="sched_delete_failed">Delete failed ✗ %1$s</string>
     <string name="sched_add_departure">Add departure</string>
     <string name="sched_awake_note">Schedules are stored on the car (via ms-charge-manage), so the car must be AWAKE to save them. If it\'s been parked a while it may be asleep - wake it (unlock it, open the Zeekr app, or plug in to charge), then save. A save is only confirmed once the car acknowledges it.</string>
-    <string name="sched_departure_created">Departure created ✓</string>
+    <string name="sched_departure_created">Departure submitted</string>
     <string name="sched_create_failed">Create failed ✗ %1$s</string>
     <string name="sched_departure_default">Departure</string>
     <string name="sched_preheat_tag">preheat</string>

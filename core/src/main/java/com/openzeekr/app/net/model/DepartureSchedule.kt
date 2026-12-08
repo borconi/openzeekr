@@ -14,6 +14,7 @@ private const val BOOKING_TYPE_CYCLE = 0
 private const val BOOKING_TYPE_ONCE = 1
 private const val TRAVEL_TEMP_PLACEHOLDER = "2099:12:12:08:00:00"
 private val WEEKDAYS = 1..7
+private val DEPARTURE_SLOTS = 1..5
 private val TRAVEL_TIME = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT)
 private val TRAVEL_DATE_TIME = DateTimeFormatter.ofPattern("uuuu:MM:dd:HH:mm:ss", Locale.ROOT)
 private val HEAT_LOCATIONS = listOf(1, 2, 3, 5)
@@ -133,6 +134,12 @@ internal fun parseDepartureCapabilities(beans: List<JsonObject>): DepartureCapab
 val BookingTravelSetting.isCycleDeparture: Boolean
     get() = bookingType == BOOKING_TYPE_CYCLE || cycleTimes.any { it.sts == 1 && it.day in WEEKDAYS }
 
+/** Disabled trips still occupy a slot. Only deleted slots can be reused. */
+internal fun nextDepartureSlot(plans: List<BookingTravelSetting>, pendingSlots: Set<Int>): Int? {
+    val occupied = plans.filter { it.displaySts == 1 }.mapTo(mutableSetOf()) { it.btId }
+    return DEPARTURE_SLOTS.firstOrNull { it !in occupied && it !in pendingSlots }
+}
+
 /** Empty [repeatDays] means Once. The official app sends all seven entries in both modes. */
 fun newDepartureSchedule(
     name: String,
@@ -144,7 +151,7 @@ fun newDepartureSchedule(
 ): BookingTravelSetting {
     require(repeatDays.all { it in WEEKDAYS })
     return BookingTravelSetting(
-        btId = 1,
+        btId = 0, // The repository assigns a free slot before sending.
         name = name.trim(),
         sts = 1,
         displaySts = 1,
@@ -240,8 +247,16 @@ fun BookingTravelSetting.prepareDepartureForWrite(now: LocalDateTime = LocalDate
     val anchor = enabledDays.mapNotNull { day ->
         val time = runCatching { LocalTime.parse(day.time) }.getOrNull() ?: return@mapNotNull null
         nextWeeklyDeparture(day.day, time, now)
-    }.minOrNull()?.format(TRAVEL_DATE_TIME)
-        ?: temporaryTime.ifBlank { TRAVEL_TEMP_PLACEHOLDER }
+    }.minOrNull()?.format(TRAVEL_DATE_TIME) ?: if (sts == 1 && !isCycleDeparture) {
+        val once = runCatching { LocalDateTime.parse(temporaryTime, TRAVEL_DATE_TIME) }.getOrNull()
+        if (once != null && !once.isAfter(now)) {
+            nextDepartureAnchor(emptySet(), once.toLocalTime(), now)
+        } else {
+            temporaryTime.ifBlank { TRAVEL_TEMP_PLACEHOLDER }
+        }
+    } else {
+        temporaryTime.ifBlank { TRAVEL_TEMP_PLACEHOLDER }
+    }
     return copy(
         bookingType = if (enabledDays.isNotEmpty()) BOOKING_TYPE_CYCLE else bookingType,
         temporaryTime = anchor,

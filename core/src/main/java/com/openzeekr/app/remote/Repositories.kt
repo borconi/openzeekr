@@ -3,6 +3,8 @@ package com.openzeekr.app.remote
 import android.util.Base64
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.net.ApiClient
+import com.openzeekr.app.net.VehicleRequest
+import com.openzeekr.app.net.model.BookingTravelSetting
 import com.openzeekr.app.net.model.LoginRequest
 import com.openzeekr.app.net.model.RemoteControlResponse
 import com.openzeekr.app.net.model.SentryLiveTokenReq
@@ -14,7 +16,10 @@ import com.openzeekr.app.net.model.VehicleGarage
 import com.openzeekr.app.net.model.VehicleInfo
 import com.openzeekr.app.net.model.VehicleStatus
 import com.openzeekr.app.net.model.VehicleStatusBean
+import com.openzeekr.app.net.model.nextDepartureSlot
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.security.KeyFactory
 import java.security.spec.X509EncodedKeySpec
@@ -1046,30 +1051,41 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
 
     // ---- departure / booking-travel schedules ----
 
+    private val departuresMutex = Mutex()
+    private val pendingDepartureSlots = mutableMapOf<String, MutableSet<Int>>()
+
     /** List the current departure schedules (may be empty). */
-    suspend fun departures(): CallResult<List<com.openzeekr.app.net.model.BookingTravelSetting>> =
+    suspend fun departures(vin: String): CallResult<List<BookingTravelSetting>> =
         withContext(Dispatchers.IO) {
             guarded {
-                requireVin()
-                runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
-                // #36 diagnostic: if the car's readback shape changed and the strict model throws, surface
-                // WHY (the missing/changed field) instead of a bare failure on the schedule screen.
-                runCatching { client.api.getTravelPlans().data.orEmpty().filter { it.displaySts == 1 } }
-                    .onFailure { com.openzeekr.app.util.Logx.w("schedule", "departures(): getTravelPlans parse FAILED: ${it.message}") }
-                    .getOrThrow()
+                require(vin.isNotBlank() && vin == store.current().vin) { "Selected vehicle changed" }
+                departuresMutex.withLock {
+                    runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
+                    readDepartures(VehicleRequest(vin))
+                }
             }
         }
 
-    /** Create a departure schedule (command "start"). btId is ignored server-side for a create. */
-    suspend fun createDeparture(vin: String, setting: com.openzeekr.app.net.model.BookingTravelSetting): CallResult<Unit> =
+    private suspend fun readDepartures(vehicle: VehicleRequest): List<BookingTravelSetting> {
+        val response = client.api.getTravelPlans(vehicle)
+        require(response.success || response.code == "000000" || (response.code == null && response.data != null)) {
+            response.msg ?: response.message ?: "Departure schedule list unavailable"
+        }
+        val visible = response.data.orEmpty().filter { it.displaySts == 1 }
+        pendingDepartureSlots[vehicle.vin]?.removeAll(visible.map { it.btId }.toSet())
+        return visible
+    }
+
+    /** Create a departure schedule in the first free slot (command "start"). */
+    suspend fun createDeparture(vin: String, setting: BookingTravelSetting): CallResult<Unit> =
         sendTravel(vin, CMD_CREATE, setting)
 
     /** Update an existing departure schedule (command "edit"); [setting].btId picks the entry. */
-    suspend fun updateDeparture(vin: String, setting: com.openzeekr.app.net.model.BookingTravelSetting): CallResult<Unit> =
+    suspend fun updateDeparture(vin: String, setting: BookingTravelSetting): CallResult<Unit> =
         sendTravel(vin, CMD_UPDATE, setting)
 
     /** Delete a departure schedule (command "stop"); [setting].btId picks the entry. */
-    suspend fun deleteDeparture(vin: String, setting: com.openzeekr.app.net.model.BookingTravelSetting): CallResult<Unit> =
+    suspend fun deleteDeparture(vin: String, setting: BookingTravelSetting): CallResult<Unit> =
         sendTravel(vin, CMD_DELETE, setting.copy(sts = 0, displaySts = 0))
 
     /**
@@ -1086,22 +1102,36 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
     private suspend fun sendTravel(
         vin: String,
         command: String,
-        setting: com.openzeekr.app.net.model.BookingTravelSetting,
+        setting: BookingTravelSetting,
     ): CallResult<Unit> =
         withContext(Dispatchers.IO) {
             guarded {
-                require(vin.isNotBlank() && vin == store.current().vin) { "The selected vehicle changed" }
-                runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
-                require(vin == store.current().vin) { "The selected vehicle changed" }
-                if (command != CMD_CREATE) require(setting.btId > 0) { "Departure schedule has no valid ID" }
-                val resp = client.api.setTravelPlan(
-                    com.openzeekr.app.net.model.SetTravelPlanRequest(command = command, serviceId = SERVICE_ID_TRAVEL, setting = setting),
-                )
-                val sessionId = resp.data?.sessionId ?: resp.sessionId
-                when {
-                    resp.success || sessionId != null -> Unit // accepted / queued
-                    resp.code == CODE_QUEUE_FULL -> error(QUEUE_FULL)
-                    else -> error(resp.message ?: "departure schedule failed (code=${resp.code})")
+                require(vin.isNotBlank() && vin == store.current().vin) { "Selected vehicle changed" }
+                departuresMutex.withLock {
+                    runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
+                    val vehicle = VehicleRequest(vin)
+                    val pending = pendingDepartureSlots.getOrPut(vin) { mutableSetOf() }
+                    val target = if (command == CMD_CREATE) {
+                        val slot = nextDepartureSlot(readDepartures(vehicle), pending)
+                            ?: error("All five departure schedule slots are in use or pending")
+                        // A queued create may be absent from read-back. Reserve its slot before the POST
+                        // so a lost response cannot cause the next create to reuse it in this session.
+                        pending.add(slot)
+                        setting.copy(btId = slot)
+                    } else {
+                        require(setting.btId > 0) { "Departure schedule has no valid ID" }
+                        setting
+                    }
+                    val resp = client.api.setTravelPlan(
+                        com.openzeekr.app.net.model.SetTravelPlanRequest(command = command, serviceId = SERVICE_ID_TRAVEL, setting = target),
+                        vehicle,
+                    )
+                    val sessionId = resp.data?.sessionId ?: resp.sessionId
+                    if (!resp.success && resp.code != "000000" && sessionId == null) {
+                        if (command == CMD_CREATE) pending.remove(target.btId)
+                        if (resp.code == CODE_QUEUE_FULL) error(QUEUE_FULL)
+                        error(resp.msg ?: resp.message ?: "Departure schedule failed (code=${resp.code})")
+                    }
                 }
             }
         }

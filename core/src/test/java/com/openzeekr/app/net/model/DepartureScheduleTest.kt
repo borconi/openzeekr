@@ -4,6 +4,7 @@ import com.openzeekr.app.remote.CapabilityHolder
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDateTime
@@ -12,6 +13,27 @@ import java.time.LocalTime
 class DepartureScheduleTest {
     private val mondayMorning = LocalDateTime.of(2026, 12, 7, 7, 0)
     private val time = LocalTime.of(7, 30)
+
+    @Test
+    fun aDisabledPlanAndAQueuedCreateBothOccupySlots() {
+        val draft = newDepartureSchedule("Airport", time, emptySet(), false, true, mondayMorning)
+        val disabled = draft.copy(btId = 1, sts = 0)
+        val deleted = draft.copy(btId = 2, displaySts = 0)
+
+        assertEquals(2, nextDepartureSlot(listOf(disabled, deleted), emptySet()))
+        assertEquals(3, nextDepartureSlot(listOf(disabled, deleted), setOf(2)))
+        assertNull(nextDepartureSlot(listOf(disabled), setOf(2, 3, 4, 5)))
+    }
+
+    @Test
+    fun anExpiredOncePlanMovesToTheNextOccurrenceOnlyWhenEnabled() {
+        val past = newDepartureSchedule("Airport", time, emptySet(), false, true, mondayMorning)
+        val afterDeparture = mondayMorning.plusHours(1)
+
+        assertEquals("2026:12:08:07:30:00", past.prepareDepartureForWrite(afterDeparture).temporaryTime)
+        assertEquals(past.temporaryTime, past.prepareDepartureForWrite(mondayMorning).temporaryTime)
+        assertEquals(past.temporaryTime, past.copy(sts = 0).prepareDepartureForWrite(afterDeparture).temporaryTime)
+    }
 
     @Test
     fun onceUsesTheNextOccurrenceWithEveryWeekdayDisabled() {

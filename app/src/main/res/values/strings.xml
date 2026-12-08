@@ -759,6 +759,10 @@
     <string name="sched_saving">Saving…</string>
     <string name="sched_save">Save</string>
     <string name="sched_charge_saved">Charging schedule saved ✓</string>
+    <string name="sched_charge_confirming">Waiting for car…</string>
+    <string name="sched_charge_checking">Checking…</string>
+    <string name="sched_charge_check_again">Check again</string>
+    <string name="sched_charge_unconfirmed">The car hasn’t confirmed this charging schedule yet.</string>
     <string name="sched_save_failed">Save failed ✗ %1$s</string>
     <string name="sched_departure_header">Departure schedule</string>
     <string name="sched_departure_desc">Have the cabin (and battery) preconditioned by your departure time on the days you pick.</string>

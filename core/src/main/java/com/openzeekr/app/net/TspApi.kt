@@ -19,7 +19,10 @@ import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
 import retrofit2.http.QueryMap
+import retrofit2.http.Tag
 import retrofit2.http.Url
+
+data class VehicleRequest(val vin: String)
 
 /**
  * The remote (cloud) API surface, reconstructed from the ECARX/Geely TSP
@@ -56,12 +59,13 @@ interface TspApi {
     @POST("ms-charge-manage/api/v1.0/charge/setChargingPlan")
     suspend fun setChargingPlan(
         @Body body: com.openzeekr.app.net.model.ChargingPlanV1Request,
+        @Tag vehicle: VehicleRequest,
     ): BaseResponse<RemoteControlResponse>
 
     // Read the current charging plan (V1). GET with NO params — the VIN comes from the X-VIN header.
     // (stock VclEnergyApi.getChargingPlan → ChargingPlanBean.)
     @GET("ms-charge-manage/api/v1.0/charge/getChargingPlan")
-    suspend fun getChargingPlan(): BaseResponse<com.openzeekr.app.net.model.ChargingPlanV1>
+    suspend fun getChargingPlan(@Tag vehicle: VehicleRequest): BaseResponse<com.openzeekr.app.net.model.ChargingPlanV1>
 
     // ---- departure / "booking travel" schedule (serviceId ZAO) ----
     // Precondition (climate/preheat) by a departure time, optionally recurring per weekday.

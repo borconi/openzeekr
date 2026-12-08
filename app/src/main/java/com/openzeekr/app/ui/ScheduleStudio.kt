@@ -62,6 +62,7 @@ internal class StudioScheduleState(
     val chargeEnd: String,
     val keepCharging: Boolean,
     val chargeSaving: Boolean,
+    val chargePending: Boolean,
     val departuresLoading: Boolean,
     val departures: List<BookingTravelSetting>,
 )
@@ -94,16 +95,19 @@ internal fun StudioSchedule(s: StudioScheduleState, a: StudioScheduleActions, mo
                 StudioLoadingRow()
             } else {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TimeTile(stringResource(R.string.journey_csv_start), s.chargeStart, s.chargeEnabled, Modifier.weight(1f), a.onPickStart)
+                    TimeTile(stringResource(R.string.journey_csv_start), s.chargeStart, s.chargeEnabled, Modifier.weight(1f), !s.chargeSaving, a.onPickStart)
                     Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = Brand.faint, modifier = Modifier.size(20.dp))
-                    TimeTile(stringResource(R.string.journey_csv_end), s.chargeEnd, s.chargeEnabled, Modifier.weight(1f), a.onPickEnd)
+                    TimeTile(stringResource(R.string.journey_csv_end), s.chargeEnd, s.chargeEnabled, Modifier.weight(1f), !s.chargeSaving, a.onPickEnd)
                 }
-                StudioSwitchRow(stringResource(R.string.sched_studio_charge_switch), s.chargeEnabled, onCheckedChange = a.onChargeEnabled)
+                StudioSwitchRow(stringResource(R.string.sched_studio_charge_switch), s.chargeEnabled,
+                    enabled = !s.chargeSaving, onCheckedChange = a.onChargeEnabled)
                 StudioDivider()
                 StudioSwitchRow(stringResource(R.string.sched_keep_charging), s.keepCharging,
-                    subtitle = stringResource(R.string.sched_keep_charging_desc), onCheckedChange = a.onKeepCharging)
+                    subtitle = stringResource(R.string.sched_keep_charging_desc),
+                    enabled = !s.chargeSaving, onCheckedChange = a.onKeepCharging)
+                if (s.chargePending) ChargePlanPendingNote()
                 StudioButton(
-                    stringResource(if (s.chargeSaving) R.string.sched_saving else R.string.sched_save),
+                    stringResource(chargingScheduleAction(s.chargeSaving, s.chargePending)),
                     Modifier.fillMaxWidth(), busy = s.chargeSaving, onClick = a.onSaveCharge,
                 )
             }
@@ -163,10 +167,10 @@ private fun StudioDeparture(v: DepartureView, onToggle: (Boolean) -> Unit, onDel
 
 /** A tappable time: a small label over the time in the display face. Opens the time picker. */
 @Composable
-private fun TimeTile(label: String, time: String, lit: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun TimeTile(label: String, time: String, lit: Boolean, modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
     Column(
         modifier.heightIn(min = 76.dp).clip(RoundedCornerShape(18.dp)).background(Brand.surface2)
-            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
     ) {
         Text(label, fontSize = 12.sp, color = Brand.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)

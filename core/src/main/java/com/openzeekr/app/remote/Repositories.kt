@@ -3,6 +3,9 @@ package com.openzeekr.app.remote
 import android.util.Base64
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.net.ApiClient
+import com.openzeekr.app.net.VehicleRequest
+import com.openzeekr.app.net.model.ChargingPlanV1
+import com.openzeekr.app.net.model.ChargingPlanV1Request
 import com.openzeekr.app.net.model.LoginRequest
 import com.openzeekr.app.net.model.RemoteControlResponse
 import com.openzeekr.app.net.model.SentryLiveTokenReq
@@ -16,6 +19,7 @@ import com.openzeekr.app.net.model.VehicleStatus
 import com.openzeekr.app.net.model.VehicleStatusBean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.security.KeyFactory
 import java.security.spec.X509EncodedKeySpec
 import javax.crypto.Cipher
@@ -964,84 +968,57 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
 
     // ---- scheduled charging (V1 charging-plan; single daily window per timerId) ----
 
-    /** Read the current charging plan (V1). Returns the sparse read-back bean; a car with no plan
-     *  yet returns mostly-null fields. GET has no params — the VIN rides the X-VIN header. */
-    suspend fun chargePlan(): CallResult<com.openzeekr.app.net.model.ChargingPlanV1> =
-        withContext(Dispatchers.IO) {
-            guarded {
-                requireVin()
-                runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
-                client.api.getChargingPlan().data ?: com.openzeekr.app.net.model.ChargingPlanV1()
+    /** Read the single charging window for the selected vehicle. */
+    suspend fun chargePlan(vin: String): CallResult<ChargingPlanV1> = withContext(Dispatchers.IO) {
+        guarded {
+            requireSelectedVehicle(vin)
+            runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
+            val response = client.api.getChargingPlan(VehicleRequest(vin))
+            requireSelectedVehicle(vin)
+            response.data ?: if (response.success || response.code == "000000") {
+                ChargingPlanV1()
+            } else {
+                error(response.msg ?: response.message ?: "Charge schedule read failed (code=${response.code})")
             }
         }
+    }
 
-    /**
-     * Set (or disable) the single charge window (V1 `setChargingPlan`).
-     *
-     * @param enabled       true → command "start" (window active); false → "stop" (disabled, times dropped)
-     * @param startTime     "HH:mm" — only sent when [enabled]
-     * @param endTime       "HH:mm" — only sent when [enabled]
-     * @param keepCharging  the "charging will continue if the limit isn't reached at end time" option
-     *                      → wire `target` "1" (on) / "2" (off)
-     * @param timerId       reuse the read-back timerId ("2" on this car); a fresh plan uses "2"
-     * @param scheduledTime the read-back epoch-ms trigger to reuse; blank → computed from [startTime]
-     *
-     * VEHICLE-RELAYED async op: the POST only QUEUES (returns a sessionId); it applies once the CAR
-     * is online/awake and acks it — HTTP 200 is NOT "saved". We heartbeat (RVS), then poll
-     * getChargingPlan until `command` matches and `dataSource=="APP"` (the car took our write).
-     */
+    /** Submit a window once, then wait briefly for the exact setting to appear in the read-back. */
     suspend fun setChargePlan(
+        vin: String,
         enabled: Boolean,
         startTime: String,
         endTime: String,
         keepCharging: Boolean,
-        timerId: String,
-        scheduledTime: String,
-    ): CallResult<Unit> =
-        withContext(Dispatchers.IO) {
-            guarded {
-                requireVin()
-                runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
-                val command = if (enabled) CMD_CREATE else CMD_DELETE   // "start" / "stop"
-                val sched = scheduledTime.ifBlank { nextTriggerMs(startTime) }
-                val resp = client.api.setChargingPlan(
-                    com.openzeekr.app.net.model.ChargingPlanV1Request(
-                        bcCycleActive = false,
-                        bcTempActive = false,
-                        command = command,
-                        // Omit start/end on stop (matches stock: nulls drop from the wire).
-                        startTime = if (enabled) startTime else null,
-                        endTime = if (enabled) endTime else null,
-                        scheduledTime = sched,
-                        target = if (keepCharging) TARGET_KEEP_ON else TARGET_KEEP_OFF,
-                        timerId = timerId.ifBlank { DEFAULT_TIMER_ID },
-                    ),
-                )
-                if (!resp.success && resp.data == null) error(resp.message ?: "charge schedule failed (code=${resp.code})")
-                // Confirm the car actually applied it: read-back command matches + dataSource flipped to APP.
-                val applied = pollUntil {
-                    val cur = client.api.getChargingPlan().data ?: return@pollUntil false
-                    cur.command == command && cur.dataSource.equals("APP", ignoreCase = true)
-                }
-                if (!applied) error(CAR_ASLEEP)
-                Unit
+        previous: ChargingPlanV1?,
+    ): CallResult<ChargePlanConfirmation> = withContext(Dispatchers.IO) {
+        guarded {
+            requireSelectedVehicle(vin)
+            val vehicle = VehicleRequest(vin)
+            val request = chargePlanRequest(enabled, startTime, endTime, keepCharging, previous)
+            runCatching { com.openzeekr.app.net.AccountLogin(store).heartbeat() }
+            val response = client.api.setChargingPlan(request, vehicle)
+            if (!response.success && response.code != "000000" && response.sessionId == null && response.data == null) {
+                error(response.msg ?: response.message ?: "Charge schedule write failed (code=${response.code})")
             }
+            val confirmed = withTimeoutOrNull(CHARGE_CONFIRMATION_TIMEOUT_MS) {
+                awaitChargePlan(request) { client.api.getChargingPlan(vehicle).data }
+            }
+            requireSelectedVehicle(vin)
+            ChargePlanConfirmation(request, confirmed)
+        }
+    }
+
+    /** Re-check an accepted write without queuing it a second time. */
+    suspend fun checkChargePlan(vin: String, request: ChargingPlanV1Request): CallResult<ChargePlanConfirmation> =
+        when (val result = chargePlan(vin)) {
+            is CallResult.Ok -> CallResult.Ok(ChargePlanConfirmation(request, result.value.takeIf { it.confirms(request) }))
+            is CallResult.Err -> result
         }
 
-    /** Epoch-ms of the next occurrence of "HH:mm" from now (local time), as a string. Matches the
-     *  stock `scheduledTime` (the next start trigger). Falls back to now+1h if the time is unparseable. */
-    private fun nextTriggerMs(hhmm: String): String {
-        val parts = hhmm.split(":")
-        val h = parts.getOrNull(0)?.toIntOrNull()
-        val m = parts.getOrNull(1)?.toIntOrNull()
-        val cal = java.util.Calendar.getInstance()
-        if (h == null || m == null) { cal.add(java.util.Calendar.HOUR_OF_DAY, 1); return cal.timeInMillis.toString() }
-        cal.set(java.util.Calendar.HOUR_OF_DAY, h)
-        cal.set(java.util.Calendar.MINUTE, m)
-        cal.set(java.util.Calendar.SECOND, 0)
-        cal.set(java.util.Calendar.MILLISECOND, 0)
-        if (cal.timeInMillis <= System.currentTimeMillis()) cal.add(java.util.Calendar.DAY_OF_MONTH, 1)
-        return cal.timeInMillis.toString()
+    private fun requireSelectedVehicle(vin: String) {
+        require(vin.isNotBlank()) { "VIN not configured" }
+        require(store.current().vin == vin) { "Selected vehicle changed" }
     }
 
     // ---- departure / booking-travel schedules ----
@@ -1105,30 +1082,12 @@ class ScheduleRepository(private val store: ConfigStore, private val client: Api
 
     private fun requireVin() = require(store.current().vin.isNotBlank()) { "VIN not configured" }
 
-    /** Poll [check] (tolerant of transient errors) every [delayMs] up to [attempts] times; true on
-     *  the first success. Used to confirm a queued schedule op actually landed on the vehicle. */
-    private suspend fun pollUntil(attempts: Int = 8, delayMs: Long = 2000L, check: suspend () -> Boolean): Boolean {
-        repeat(attempts) { i ->
-            if (runCatching { check() }.getOrDefault(false)) return true
-            if (i < attempts - 1) kotlinx.coroutines.delay(delayMs)
-        }
-        return false
-    }
-
     private companion object {
         const val SERVICE_ID_TRAVEL = "ZAO"   // booking-travel (departure) service id
         const val CMD_CREATE = "start"
         const val CMD_UPDATE = "edit"
         const val CMD_DELETE = "stop"
-        // V1 charge-plan `target` = the "keep charging past end time until the limit is reached" mode.
-        const val TARGET_KEEP_ON = "1"
-        const val TARGET_KEEP_OFF = "2"
-        const val DEFAULT_TIMER_ID = "2"      // this car's plan slot; reuse the read-back timerId on edit
-        // Charge-plan verify (charge plans ARE stored and readback-confirmable, unlike queued departures).
-        const val CAR_ASLEEP =
-            "The car didn't confirm the change in time - it's asleep or offline. The cloud queued it but the " +
-                "car must be awake to apply it. Wake the car (unlock it, open the Zeekr app, or plug it in " +
-                "to charge) and try again."
+        const val CHARGE_CONFIRMATION_TIMEOUT_MS = 20_000L
         // Server code for "vehicle not online and the cached-command queue is full".
         const val CODE_QUEUE_FULL = "088028"
         const val QUEUE_FULL =

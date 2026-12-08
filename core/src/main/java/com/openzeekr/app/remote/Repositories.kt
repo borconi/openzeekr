@@ -3,6 +3,7 @@ package com.openzeekr.app.remote
 import android.util.Base64
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.net.ApiClient
+import com.openzeekr.app.net.VehicleRequest
 import com.openzeekr.app.net.model.LoginRequest
 import com.openzeekr.app.net.model.RemoteControlResponse
 import com.openzeekr.app.net.model.SentryLiveTokenReq
@@ -110,11 +111,16 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
 
     /** Fire a catalog command. Physical-actuation ids (RDU_2/RDL_2/RDO/RDC) route through
      *  the ecarx device-api transport (System B); everything else through /ms-remote-control. */
-    suspend fun send(cmd: Command, extraParams: List<ServiceParameter> = emptyList()): CallResult<RemoteControlResponse> =
+    suspend fun send(
+        cmd: Command,
+        extraParams: List<ServiceParameter> = emptyList(),
+        vehicle: VehicleRequest? = null,
+    ): CallResult<RemoteControlResponse> =
         withContext(Dispatchers.IO) {
             guarded {
                 val cfg = store.current()
                 require(cfg.vin.isNotBlank()) { "VIN not configured" }
+                require(vehicle == null || vehicle.vin == cfg.vin) { "Selected vehicle changed" }
                 // The vehicle only executes remote commands for the account's ONLINE
                 // device. Stock heartbeats app/hb continuously; refresh our online
                 // status right before the command so the TSP doesn't reject execution
@@ -141,7 +147,7 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
                 } else {
                     // Body = command/serviceId/setting{serviceParameters,...}; the account is
                     // identified by the bearer token + X-VIN header, not a body field.
-                    val resp = client.api.sendControl(cmd.toRequest(extraParams = extraParams))
+                    val resp = client.api.sendControl(cmd.toRequest(extraParams = extraParams), vehicle)
                     resp.data ?: error(resp.message ?: "command failed (code=${resp.code})")
                 }
             }
@@ -159,8 +165,8 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
         }.getOrNull()?.let { when (it) { "1" -> true; "0" -> false; else -> null } }
 
     /** Per-VIN supported functions (drives button visibility). Fail-open on error. */
-    suspend fun capabilities(): CallResult<com.openzeekr.app.net.model.VehicleCapabilities> = withContext(Dispatchers.IO) {
-        guarded { com.openzeekr.app.net.model.VehicleCapabilityParse.parse(client.api.vehicleCapability().data) }
+    suspend fun capabilities(vin: String): CallResult<com.openzeekr.app.net.model.VehicleCapabilities> = withContext(Dispatchers.IO) {
+        guarded { com.openzeekr.app.net.model.VehicleCapabilityParse.parse(client.api.vehicleCapability(VehicleRequest(vin)).data) }
     }
 
     /** The car's connectivity data-plan usage (eSIM "traffic volume"). VIN via X-VIN header. */

@@ -96,6 +96,7 @@ import com.openzeekr.app.Deps
 import com.openzeekr.app.R
 import com.openzeekr.app.ble.DkBleManager
 import com.openzeekr.app.config.Units
+import com.openzeekr.app.net.VehicleRequest
 import com.openzeekr.app.net.model.ClimateCapabilities
 import com.openzeekr.app.net.model.ClimateSeat
 import com.openzeekr.app.net.model.ClimateStatusVo
@@ -476,7 +477,10 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     if (showClimate) ClimateSheet(climate,
         initialTemp = targetTemp, capabilities = caps.climateControls, rightHandDrive = rhd,
         onTempChange = { t -> targetTemp = t; writeTargetTemp(ctx, t) },
-        onCmd = { c, extra -> fireQuiet(ctx.getString(R.string.vehicle_climate)) { deps.control.send(c, extra) } }, onDismiss = { showClimate = false })
+        onCmd = { c, extra ->
+            val vehicle = VehicleRequest(cfg.vin)
+            fireQuiet(ctx.getString(R.string.vehicle_climate)) { deps.control.send(c, extra, vehicle) }
+        }, onDismiss = { showClimate = false })
     // Window/trunk actions close the sheet first, THEN fire — the snackbar host lives behind the modal
     // sheet, so a toast raised while the sheet is open isn't visible until it's dismissed.
     if (showWindows) WindowsSheet(

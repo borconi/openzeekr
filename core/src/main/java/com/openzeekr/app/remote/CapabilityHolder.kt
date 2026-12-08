@@ -34,7 +34,7 @@ class CapabilityHolder(
         }
         if (vin.isBlank() || loaded || loadJob?.isActive == true) return
         loadJob = scope.launch {
-            val r = control.capabilities()
+            val r = control.capabilities(vin)
             ensureActive()
             if (vin != activeVin()) return@launch
             when (r) {

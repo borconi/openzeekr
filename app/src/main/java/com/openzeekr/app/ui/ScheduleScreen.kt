@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -45,6 +46,8 @@ import androidx.compose.ui.unit.sp
 import com.openzeekr.app.Deps
 import com.openzeekr.app.R
 import com.openzeekr.app.net.model.BookingTravelSetting
+import com.openzeekr.app.net.model.ChargingPlanV1
+import com.openzeekr.app.net.model.ChargingPlanV1Request
 import com.openzeekr.app.net.model.CycleTime
 import com.openzeekr.app.net.model.TravelClimateSetting
 import com.openzeekr.app.net.model.TravelSeatSetting
@@ -70,36 +73,42 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
 
-    // ---- charging schedule state (V1: a single daily window per timerId) ----
-    var chargeEnabled by remember { mutableStateOf(false) }
-    var chargeStart by remember { mutableStateOf("22:00") }
-    var chargeEnd by remember { mutableStateOf("06:00") }
-    // The "charging will continue if the limit isn't reached at end time" option (wire target 1/2).
-    var keepCharging by remember { mutableStateOf(false) }
-    // Reused from the read-back so an edit targets the car's existing plan slot / trigger.
-    var chargeTimerId by remember { mutableStateOf("2") }
-    var chargeScheduledTime by remember { mutableStateOf("") }
-    var chargeLoading by remember { mutableStateOf(true) }
-    var chargeSaving by remember { mutableStateOf(false) }
+    val config by deps.config.config.collectAsState()
+    val vin = config.vin
+
+    // Charging window draft and the latest confirmed plan for this car.
+    var chargeEnabled by remember(vin) { mutableStateOf(false) }
+    var chargeStart by remember(vin) { mutableStateOf("22:00") }
+    var chargeEnd by remember(vin) { mutableStateOf("06:00") }
+    var keepCharging by remember(vin) { mutableStateOf(false) }
+    var confirmedChargePlan by remember(vin) { mutableStateOf<ChargingPlanV1?>(null) }
+    var pendingChargePlan by remember(vin) { mutableStateOf<ChargingPlanV1Request?>(null) }
+    var chargeLoading by remember(vin) { mutableStateOf(true) }
+    var chargeSaving by remember(vin) { mutableStateOf(false) }
 
     // ---- departure schedule state ----
     val departures = remember { mutableStateListOf<BookingTravelSetting>() }
     var depLoading by remember { mutableStateOf(true) }
     var showAddDeparture by remember { mutableStateOf(false) }
 
+    fun applyChargePlan(plan: ChargingPlanV1) {
+        confirmedChargePlan = plan
+        chargeEnabled = plan.command?.trim().equals("start", ignoreCase = true)
+        plan.startTime?.trim()?.takeIf { it.isNotEmpty() }?.let { chargeStart = it }
+        plan.endTime?.trim()?.takeIf { it.isNotEmpty() }?.let { chargeEnd = it }
+        when (plan.target?.trim()) {
+            "1" -> keepCharging = true
+            "2" -> keepCharging = false
+        }
+    }
+
     suspend fun reloadCharge() {
         chargeLoading = true
-        when (val r = deps.schedule.chargePlan()) {
-            is CallResult.Ok -> {
-                val p = r.value
-                chargeEnabled = p.command == "start"
-                p.startTime?.takeIf { it.isNotBlank() }?.let { chargeStart = it }
-                p.endTime?.takeIf { it.isNotBlank() }?.let { chargeEnd = it }
-                keepCharging = p.target == "1"
-                p.timerId?.takeIf { it.isNotBlank() }?.let { chargeTimerId = it }
-                p.scheduledTime?.takeIf { it.isNotBlank() }?.let { chargeScheduledTime = it }
-            }
-            is CallResult.Err -> snackbar(ctx.getString(R.string.sched_charge_load_failed, r.message))
+        val result = deps.schedule.chargePlan(vin)
+        if (deps.config.current().vin != vin) return
+        when (result) {
+            is CallResult.Ok -> applyChargePlan(result.value)
+            is CallResult.Err -> snackbar(ctx.getString(R.string.sched_charge_load_failed, result.message))
         }
         chargeLoading = false
     }
@@ -113,25 +122,49 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
         depLoading = false
     }
 
-    LaunchedEffect(Unit) { reloadCharge(); reloadDepartures() }
+    LaunchedEffect(vin) { reloadCharge(); reloadDepartures() }
 
     // ---- the commands, shared by both looks ----
+    fun editCharge(change: () -> Unit) {
+        if (chargeSaving || deps.config.current().vin != vin) return
+        change()
+        pendingChargePlan = null
+    }
+
     fun saveCharge() {
+        if (chargeSaving || chargeLoading || deps.config.current().vin != vin) return
         chargeSaving = true
+        val pending = pendingChargePlan
         scope.launch {
-            val r = deps.schedule.setChargePlan(
-                enabled = chargeEnabled, startTime = chargeStart, endTime = chargeEnd,
-                keepCharging = keepCharging, timerId = chargeTimerId, scheduledTime = chargeScheduledTime,
-            )
-            chargeSaving = false
-            when (r) {
-                // Applied asynchronously; keep the just-saved state locally rather than
-                // re-GETting immediately (the car syncs a moment later).
-                is CallResult.Ok -> snackbar(ctx.getString(R.string.sched_charge_saved))
-                is CallResult.Err -> snackbar(ctx.getString(R.string.sched_save_failed, r.message))
+            val result = try {
+                if (pending == null) {
+                    deps.schedule.setChargePlan(vin, chargeEnabled, chargeStart, chargeEnd, keepCharging, confirmedChargePlan)
+                } else {
+                    deps.schedule.checkChargePlan(vin, pending)
+                }
+            } finally {
+                chargeSaving = false
+            }
+            if (deps.config.current().vin != vin) return@launch
+            when (result) {
+                is CallResult.Ok -> {
+                    val confirmation = result.value
+                    val plan = confirmation.confirmedPlan
+                    pendingChargePlan = confirmation.request.takeIf { plan == null }
+                    if (plan != null) {
+                        applyChargePlan(plan)
+                        snackbar(ctx.getString(R.string.sched_charge_saved))
+                    }
+                }
+                is CallResult.Err -> snackbar(ctx.getString(
+                    if (pending == null) R.string.sched_save_failed else R.string.sched_charge_load_failed,
+                    result.message,
+                ))
             }
         }
     }
+
+    val chargeAction = chargingScheduleAction(chargeSaving, pendingChargePlan != null)
 
     fun toggleDeparture(d: BookingTravelSetting, on: Boolean) {
         // Optimistic: the car applies this asynchronously (returns a sessionId) and may
@@ -172,14 +205,14 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
         StudioSchedule(
             StudioScheduleState(
                 chargeLoading = chargeLoading, chargeEnabled = chargeEnabled, chargeStart = chargeStart, chargeEnd = chargeEnd,
-                keepCharging = keepCharging, chargeSaving = chargeSaving,
+                keepCharging = keepCharging, chargeSaving = chargeSaving, chargePending = pendingChargePlan != null,
                 departuresLoading = depLoading, departures = departures,
             ),
             StudioScheduleActions(
-                onPickStart = { pickTime(ctx, chargeStart, withSeconds = false) { chargeStart = it } },
-                onPickEnd = { pickTime(ctx, chargeEnd, withSeconds = false) { chargeEnd = it } },
-                onChargeEnabled = { chargeEnabled = it },
-                onKeepCharging = { keepCharging = it },
+                onPickStart = { pickTime(ctx, chargeStart, withSeconds = false) { time -> editCharge { chargeStart = time } } },
+                onPickEnd = { pickTime(ctx, chargeEnd, withSeconds = false) { time -> editCharge { chargeEnd = time } } },
+                onChargeEnabled = { enabled -> editCharge { chargeEnabled = enabled } },
+                onKeepCharging = { keep -> editCharge { keepCharging = keep } },
                 onSaveCharge = { saveCharge() },
                 onToggleDeparture = { d, on -> toggleDeparture(d, on) },
                 onDeleteDeparture = { d -> deleteDeparture(d) },
@@ -207,11 +240,16 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(Icons.Filled.Bolt, null, tint = Brand.accent, modifier = Modifier.size(20.dp))
-                    TimeChip(chargeStart) { pickTime(ctx, chargeStart, withSeconds = false) { chargeStart = it } }
+                    TimeChip(chargeStart, enabled = !chargeSaving) {
+                        pickTime(ctx, chargeStart, withSeconds = false) { time -> editCharge { chargeStart = time } }
+                    }
                     Text(stringResource(R.string.sched_time_arrow), color = Brand.muted)
-                    TimeChip(chargeEnd) { pickTime(ctx, chargeEnd, withSeconds = false) { chargeEnd = it } }
+                    TimeChip(chargeEnd, enabled = !chargeSaving) {
+                        pickTime(ctx, chargeEnd, withSeconds = false) { time -> editCharge { chargeEnd = time } }
+                    }
                     Spacer(Modifier.weight(1f))
-                    Switch(checked = chargeEnabled, onCheckedChange = { chargeEnabled = it }, colors = brandSwitchColors(Brand.good))
+                    Switch(checked = chargeEnabled, enabled = !chargeSaving,
+                        onCheckedChange = { enabled -> editCharge { chargeEnabled = enabled } }, colors = brandSwitchColors(Brand.good))
                 }
                 // "Keep charging past end time" — stock: "Charging will continue, if limit is not reached at end time."
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -219,11 +257,11 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
                         Text(stringResource(R.string.sched_keep_charging), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Text(stringResource(R.string.sched_keep_charging_desc), color = Brand.muted, fontSize = 11.5.sp)
                     }
-                    Switch(checked = keepCharging, onCheckedChange = { keepCharging = it }, colors = brandSwitchColors())
+                    Switch(checked = keepCharging, enabled = !chargeSaving,
+                        onCheckedChange = { keep -> editCharge { keepCharging = keep } }, colors = brandSwitchColors())
                 }
-                PrimaryButton(if (chargeSaving) stringResource(R.string.sched_saving) else stringResource(R.string.sched_save), Modifier.fillMaxWidth(), enabled = !chargeSaving) {
-                    saveCharge()
-                }
+                if (pendingChargePlan != null) ChargePlanPendingNote()
+                PrimaryButton(stringResource(chargeAction), Modifier.fillMaxWidth(), enabled = !chargeSaving) { saveCharge() }
             }
         }
 
@@ -417,11 +455,11 @@ private fun AddDepartureSheet(
 // ---------------------------------------------------------------- small shared bits
 
 @Composable
-private fun TimeChip(text: String, onClick: () -> Unit) {
+private fun TimeChip(text: String, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
         Modifier.clip(RoundedCornerShape(10.dp)).background(Brand.surface3)
             .border(1.dp, Brand.line, RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
     ) { Text(text, color = Brand.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
 }
 
@@ -570,4 +608,16 @@ private fun pickTime(ctx: Context, initial: String, withSeconds: Boolean, onPick
         { _, hh, mm -> onPicked("%02d:%02d".format(hh, mm) + if (withSeconds) ":00" else "") },
         h, m, true,
     ).show()
+}
+
+internal fun chargingScheduleAction(busy: Boolean, pending: Boolean): Int = when {
+    busy && pending -> R.string.sched_charge_checking
+    busy -> R.string.sched_charge_confirming
+    pending -> R.string.sched_charge_check_again
+    else -> R.string.sched_save
+}
+
+@Composable
+internal fun ChargePlanPendingNote() {
+    Text(stringResource(R.string.sched_charge_unconfirmed), color = Brand.muted, fontSize = 12.5.sp)
 }

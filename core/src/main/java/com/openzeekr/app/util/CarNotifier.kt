@@ -135,6 +135,7 @@ object CarNotifier {
         text: String,
         notifId: Int,
         ongoing: Boolean = false,
+        action: NotificationCompat.Action? = null,
     ) {
         ensureChannels(ctx)
         val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
@@ -156,6 +157,7 @@ object CarNotifier {
             .setOngoing(ongoing)
             .setAutoCancel(!ongoing)
             .apply { pi?.let { setContentIntent(it) } }
+            .apply { action?.let { addAction(it) } }
             .build()
         runCatching { NotificationManagerCompat.from(ctx).notify(notifId, n) }
     }

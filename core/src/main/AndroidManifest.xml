@@ -64,5 +64,11 @@
         <receiver
             android:name="com.openzeekr.app.ble.ActivityRecognitionReceiver"
             android:exported="false" />
+
+        <!-- "Stop auto-lock" action on the walk-away "Car not locked" alert (our own PendingIntent):
+             cancels the watch-and-relock when someone is staying at the car. -->
+        <receiver
+            android:name="com.openzeekr.app.ble.RelockStopReceiver"
+            android:exported="false" />
     </application>
 </manifest>

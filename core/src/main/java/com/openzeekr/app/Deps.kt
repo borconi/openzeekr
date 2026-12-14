@@ -162,11 +162,16 @@ class Deps(context: Context) {
         },
         // Walk-away lock warnings on the SECURITY channel (car couldn't lock / locked after you closed it /
         // gave up after the watch window).
-        notifyLockAlert = { title, text, ongoing ->
+        // "Stop auto-lock" action (stoppable=true): someone is staying at the car, so stop re-locking it.
+        notifyLockAlert = { title, text, ongoing, stoppable ->
             com.openzeekr.app.util.CarNotifier.notifyAlert(
                 appCtx, com.openzeekr.app.util.CarNotificationCategory.SECURITY, title, text,
                 com.openzeekr.app.util.CarNotifier.LOCK_ALERT_ID, ongoing,
+                action = if (stoppable) com.openzeekr.app.ble.RelockStopReceiver.action(appCtx) else null,
             )
+        },
+        cancelLockAlert = {
+            com.openzeekr.app.util.CarNotifier.cancelAlert(appCtx, com.openzeekr.app.util.CarNotifier.LOCK_ALERT_ID)
         },
         // #42 (0.2.7 OFFLINE-FIRST): suppress approach-unlock / walk-away-lock inside the user's proximity
         // exclusion zones (e.g. "Home"). This MUST work with zero connectivity (server down, concrete

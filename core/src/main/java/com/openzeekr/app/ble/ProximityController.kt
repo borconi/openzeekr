@@ -210,6 +210,7 @@ class ProximityController(
         Logx.d("prox", "monitor start (distance+trend hysteresis; rides keep-alive session)")
         monitorJob = scope.launch {
             var standingDown = false
+            var inTrustedZone = false
             while (isActive) {
                 farAsleep = false   // onSample sets it true only for FAR + still; cleared each tick
                 if (rpaBusy()) {
@@ -226,6 +227,19 @@ class ProximityController(
                     standingDown = false; gattEma = null; rssiNullStreak = 0
                     Logx.d("prox", "remote parking finished - proximity resuming")
                 }
+                // SAFE ZONE (single early gate): if the CAR is parked in a trusted exclusion zone, suppress
+                // the ENTIRE proximity dance here - no RSSI polling, no unlock, no lock, no walk-away arming,
+                // no notifications. The individual lock/unlock paths also check, but this stops everything up
+                // front so nothing downstream can fire while the car is at home. Re-checked periodically so
+                // we resume promptly once the car leaves the zone (driven away -> its position changes).
+                if (isInExclusionZone()) {
+                    if (!inTrustedZone) { inTrustedZone = true; Logx.d("prox", "car in trusted zone - proximity fully suppressed (no lock/unlock)") }
+                    walkAwayArmed = false; linkLostAtMs = 0L; cloudNetFired = false
+                    _wakeLockNeeded.value = false
+                    delay(TRUSTED_ZONE_RECHECK_MS)
+                    continue
+                }
+                if (inTrustedZone) { inTrustedZone = false; Logx.d("prox", "car left trusted zone - proximity resumed") }
                 // STILL = do nothing: no RSSI polling, no liveness pings, no reconnects, no wakelock -
                 // whether NEAR, FAR, armed or not. You can't arrive at or walk away from the car without
                 // walking, so nothing is lost; the next step wakes us (wake-up step detector). Exceptions,
@@ -1016,6 +1030,7 @@ class ProximityController(
         private const val MONITOR_APPROACH_MAX_MS = 3_000L // ceiling WHILE MOVING: track the walk + catch drops
         private const val MONITOR_STILL_NOSENSOR_MS = 30_000L // clamp ceiling / no-sensor idle
         private const val FAR_SLEEP_SAFETY_MS = 60_000L  // loose re-check if the sensor never fires
+        private const val TRUSTED_ZONE_RECHECK_MS = 60_000L // while the car is parked in a safe zone, re-check this often
         private const val STILL_IDLE_SAFETY_MS = 10 * 60_000L // STILL idle: re-check this rarely (no wakelock)
         // RSSI-steadiness fallback — only used on devices with NO motion sensor at all (can't sleep, so we
         // poll; steady RSSI just dials the no-sensor cadence back to the 30 s ceiling).

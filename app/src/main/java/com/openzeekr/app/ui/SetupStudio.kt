@@ -299,7 +299,7 @@ private fun KeyPassiveCard(s: StudioKeyState, a: StudioKeyActions) {
     StudioCard {
         StudioSwitchRow(
             stringResource(R.string.setup_passive_title), s.passiveOn, subtitle = stringResource(R.string.setup_passive_subtitle),
-            icon = Icons.Filled.Sensors, enabled = s.calibrated, onCheckedChange = a.onPassive,
+            icon = Icons.Filled.Sensors, enabled = s.ready, onCheckedChange = a.onPassive,
         )
         StudioDivider()
         // Calibrated: a green pill and the two measured levels. Not yet: the note says what is missing.

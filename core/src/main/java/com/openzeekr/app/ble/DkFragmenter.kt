@@ -21,8 +21,14 @@ class DkReassembler {
     fun feed(chunk: ByteArray): ByteArray? {
         if (chunk.isEmpty()) return null
         if (buf.isEmpty()) {
-            // must be a frame start
-            if (chunk.size >= 2 && chunk[0] == DkProtocol.MAGIC && chunk[1] == DkProtocol.VER_ZEEKR) {
+            // Must be a frame start: first byte is the MAGIC (0xFE). Accept ANY version byte in [1].
+            // The car does NOT use a single version per session - captured byte-exact on a Zeekr X:
+            // 0x0102 DK_STATUS comes back as `FE 06`, but the 0x0104 cert reply comes back as `FE 02`.
+            // Gating the frame-start on a fixed version byte silently DROPS the 0x0104 (the car answers,
+            // we never see it -> "no 0x0104", handshake stalls at the cert). Continuation chunks begin
+            // with their fragIdx (0x00..), never 0xFE, so keying off the MAGIC alone (while buf is empty)
+            // is unambiguous. DkFrame.decode is already version-agnostic.
+            if (chunk.size >= 1 && chunk[0] == DkProtocol.MAGIC) {
                 if (chunk.size < 4) { buf = chunk.copyOf(); expected = -1; return null }
                 expected = ((chunk[2].toInt() and 0xFF) shl 8) or (chunk[3].toInt() and 0xFF)
                 buf = chunk.copyOf()

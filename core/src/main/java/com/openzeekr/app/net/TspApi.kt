@@ -58,6 +58,12 @@ interface TspApi {
         @Body body: com.openzeekr.app.net.model.ChargingPlanV1Request,
     ): BaseResponse<RemoteControlResponse>
 
+    // The car's CURRENT charge-limit setpoint readback ({"soc":"850","socTime":...}, soc = pct*10).
+    // OZ had no limit read before (it seeded from the last value it set), so a limit changed from the
+    // car / official app / another phone was invisible. LIVE-confirmed on EU (API probe, 2026-11-26).
+    @GET("ms-charge-manage/api/v1.0/charge/getLatestSoc")
+    suspend fun getLatestSoc(): BaseResponse<kotlinx.serialization.json.JsonElement>
+
     // Read the current charging plan (V1). GET with NO params — the VIN comes from the X-VIN header.
     // (stock VclEnergyApi.getChargingPlan → ChargingPlanBean.)
     @GET("ms-charge-manage/api/v1.0/charge/getChargingPlan")
@@ -270,4 +276,51 @@ interface TspApi {
 
     @GET("/sentinel-monitoring-service/api/v1/pic/list")
     suspend fun parkingSnapshots(): BaseResponse<SentryVideoResp>
+
+    // ---- DEV API probe (read-only GETs; dev-mode only) --------------------------------------------
+    // Reconstructed from the decompiled stock app (API_INVENTORY.md) but NOT yet wired to features -
+    // these exist so the dev "API probe" view can confirm which endpoints actually answer on a live
+    // account before we build on them. Each returns the RAW response (status + body) so the probe can
+    // show whatever comes back, success or error, without a per-endpoint model. VIN is in the X-VIN
+    // header (added by the interceptor) except the capability feed, which carries it in the path.
+    @GET("hf-capability-center/api/v2/ability/{vin}")
+    suspend fun probeCapabilityAbility(@Path("vin") vin: String): retrofit2.Response<okhttp3.ResponseBody>
+
+    // The capability feed OZ ALREADY calls (vehicleCapability), but returned RAW so we can read every
+    // flag the car advertises - the definitive check for whether key_charge_adjust / acRange is present.
+    @GET("ms-vehicle-capability/api/v1.0/vehicle/function/model/info")
+    suspend fun probeCapabilityModel(): retrofit2.Response<okhttp3.ResponseBody>
+
+    @GET("ms-vehicle-status/api/v1.0/vehicle/status/powerMode")
+    suspend fun probePowerMode(): retrofit2.Response<okhttp3.ResponseBody>
+
+    @GET("ms-vehicle-status/api/v1.0/vehicle/status/carFridge")
+    suspend fun probeCarFridge(): retrofit2.Response<okhttp3.ResponseBody>
+
+    @GET("ms-vehicle-status/api/v1.0/vehicle/status/vtm")
+    suspend fun probeVtm(): retrofit2.Response<okhttp3.ResponseBody>
+
+    @GET("ms-app-bff/api/v1.0/remoteControl/queryAirConSchedule")
+    suspend fun probeAirConSchedule(): retrofit2.Response<okhttp3.ResponseBody>
+
+    @GET("ms-charge-manage/api/v1.0/charge/getLatestSoc")
+    suspend fun probeLatestSoc(): retrofit2.Response<okhttp3.ResponseBody>
+
+    @GET("ms-charge-manage/api/v2.0/charge/getBookingCharge")
+    suspend fun probeBookingCharge(): retrofit2.Response<okhttp3.ResponseBody>
+
+    // ---- DEV command sender (WRITE; dev-mode only) ------------------------------------------------
+    // Raw-response variants of the three control planes, so the dev command sender can fire an arbitrary
+    // serviceId/command/params and show exactly what the gateway returns. Same auth as the real calls.
+    @POST("ms-remote-control/v1.0/remoteControl/control")
+    suspend fun sendControlRaw(@Body body: RemoteControlRequest): retrofit2.Response<okhttp3.ResponseBody>
+
+    @POST("ms-charge-manage/api/v1.0/charge/control")
+    suspend fun sendChargeControlRaw(@Body body: RemoteControlRequest): retrofit2.Response<okhttp3.ResponseBody>
+
+    @PUT("remote-control/vehicle/telematics/{vin}")
+    suspend fun sendEcarxControlRaw(
+        @Path("vin") vin: String,
+        @Body body: com.openzeekr.app.net.model.EcarxControlRequest,
+    ): retrofit2.Response<okhttp3.ResponseBody>
 }

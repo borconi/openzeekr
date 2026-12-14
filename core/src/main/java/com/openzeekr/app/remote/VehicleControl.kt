@@ -6,6 +6,8 @@ import com.openzeekr.app.ble.DkProtocol
 import com.openzeekr.app.net.model.RemoteControlResponse
 import com.openzeekr.app.net.model.ServiceParameter
 import com.openzeekr.app.util.Logx
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * BLE-first, cloud-fallback command dispatcher.
@@ -48,22 +50,55 @@ class VehicleControl(
     suspend fun send(
         cmd: Command,
         extraParams: List<ServiceParameter> = emptyList(),
+        // When true and the cloud leg fails (car offline / no connectivity), bring the DK session up on
+        // demand and send the control over BLE. Lets lock/unlock work next to an OFFLINE car, ignoring
+        // cloud/online status. Left off by default so ordinary remote commands aren't slowed by a BLE
+        // connect attempt when you're away from the car.
+        bleConnectFallback: Boolean = false,
     ): CallResult<RemoteControlResponse> {
         val b = bleByte(cmd)
-        // BLE path: only when a byte is mapped AND the key session is up. extraParams (temperature,
+        val bleControllable = b != null && extraParams.isEmpty()
+        // FAST BLE path: a byte is mapped AND the key session is already up. extraParams (temperature,
         // SOC, …) have no BLE representation, so a command carrying them always goes cloud.
-        if (b != null && extraParams.isEmpty() && ble.state.value == DkBleManager.State.SESSION_READY) {
-            val r = runCatching { ble.session.control(b, BLE_ACK_TIMEOUT_MS) }
+        if (bleControllable && ble.state.value == DkBleManager.State.SESSION_READY) {
+            val r = runCatching { ble.session.control(b!!, BLE_ACK_TIMEOUT_MS) }
                 .getOrDefault(ControlResult.WRITE_FAILED)
             Logx.d("ctl", "${cmd.name}: BLE control 0x%02x -> $r".format(b))
             if (r == ControlResult.CONFIRMED)
                 return CallResult.Ok(RemoteControlResponse(serviceId = cmd.serviceId, status = "ok (key)"))
             Logx.d("ctl", "${cmd.name}: BLE $r — falling back to cloud")
         }
-        return cloud.send(cmd, extraParams)
+
+        val cloudResult = cloud.send(cmd, extraParams)
+
+        // OFFLINE-SAFE BLE fallback: the cloud leg failed (eSIM asleep / no connectivity) but we hold a
+        // key and have no live session yet - bring one up on demand and actuate over BLE. Only runs on an
+        // already-failed command, so it never adds latency to a command the cloud handled.
+        if (cloudResult is CallResult.Err && bleControllable && bleConnectFallback &&
+            ble.hasCredential && ble.state.value != DkBleManager.State.SESSION_READY
+        ) {
+            Logx.d("ctl", "${cmd.name}: cloud failed (${cloudResult.message}) - bringing up BLE on demand")
+            if (!ble.reconnectLast()) ble.connect(null)
+            val up = withTimeoutOrNull(BLE_CONNECT_TIMEOUT_MS) {
+                while (ble.state.value != DkBleManager.State.SESSION_READY) delay(200)
+                true
+            } ?: false
+            if (up) {
+                val r = runCatching { ble.session.control(b!!, BLE_ACK_TIMEOUT_MS) }
+                    .getOrDefault(ControlResult.WRITE_FAILED)
+                Logx.d("ctl", "${cmd.name}: on-demand BLE 0x%02x -> $r".format(b))
+                if (r == ControlResult.CONFIRMED)
+                    return CallResult.Ok(RemoteControlResponse(serviceId = cmd.serviceId, status = "ok (key, offline)"))
+            } else {
+                Logx.d("ctl", "${cmd.name}: on-demand BLE connect timed out - no car in range")
+            }
+        }
+        return cloudResult
     }
 
     companion object {
         private const val BLE_ACK_TIMEOUT_MS = 1_500L
+        /** On-demand BLE connect budget for the offline lock/unlock fallback (scan + handshake). */
+        private const val BLE_CONNECT_TIMEOUT_MS = 9_000L
     }
 }

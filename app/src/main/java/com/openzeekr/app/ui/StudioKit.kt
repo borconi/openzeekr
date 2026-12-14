@@ -1,5 +1,9 @@
 package com.openzeekr.app.ui
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -454,5 +458,87 @@ fun StudioSheetHeader(title: String, subtitle: String? = null, trailing: (@Compo
             if (subtitle != null) Text(subtitle, fontSize = 13.sp, color = Brand.muted)
         }
         trailing?.invoke()
+    }
+}
+
+// --------------------------------------------------------------------------------------- status messages
+
+/*
+ * The short messages the app shows after a tap ("Flash", then the result). Every screen sends them as plain
+ * text through one function, in three shapes that the string resources already give them, in every language:
+ *   "Flash…"            a command is on its way      (ends with an ellipsis)
+ *   "Flash ✓"           it worked                    (ends with a tick)
+ *   "Flash ✗ reason"    it failed, and why           (a cross, then the reason)
+ * The pill reads that shape and shows it as a state: a spinner, a green tick, a red cross with the reason on
+ * a second line. The marks themselves are not drawn as text. Anything else is shown as a plain note.
+ */
+private const val TOAST_TICK = '✓'
+private const val TOAST_CROSS = '✗'
+private const val TOAST_ELLIPSIS = '…'
+
+private fun toastFailed(m: String) = m.indexOf(TOAST_CROSS) >= 0
+private fun toastDone(m: String) = !toastFailed(m) && m.trimEnd().endsWith(TOAST_TICK)
+private fun toastWorking(m: String) = !toastFailed(m) && !toastDone(m) && m.trimEnd().let { it.endsWith(TOAST_ELLIPSIS) || it.endsWith("...") }
+
+/**
+ * How long a message stays up, in milliseconds: a success just long enough to be seen, a failure long enough
+ * to read its reason, a command in progress until its result replaces it (with a ceiling, in case none comes).
+ */
+internal fun studioToastMillis(message: String): Long = when {
+    toastFailed(message) -> 6_000L
+    toastDone(message) -> 1_800L
+    toastWorking(message) -> 15_000L
+    else -> 3_500L
+}
+
+/**
+ * A status message as a compact pill that floats above the tab bar: as wide as its text, never a bar across
+ * the page. Ink with light text on the light theme, a raised panel with a hairline edge on the dark one.
+ */
+@Composable
+fun StudioToast(message: String, modifier: Modifier = Modifier) {
+    val text = message.trim()
+    val failed = toastFailed(text)
+    val done = toastDone(text)
+    val working = toastWorking(text)
+    val cross = text.indexOf(TOAST_CROSS)
+    val title = when {
+        failed -> text.substring(0, cross).trim()
+        done -> text.dropLast(1).trim()
+        working -> text.trimEnd(TOAST_ELLIPSIS, '.').trim()
+        else -> text
+    }
+    val reason = if (failed) text.substring(cross + 1).trim().ifEmpty { null } else null
+    // A failure with nothing before the cross: the reason is the message.
+    val head = title.ifEmpty { reason ?: text }
+    val detail = reason.takeIf { title.isNotEmpty() }
+    val hasMark = failed || done || working
+
+    val dark = Brand.isDark
+    val fill = if (dark) Brand.surface3 else Brand.strong
+    val ink = if (dark) Brand.text else Brand.onStrong
+    val quiet = if (dark) Brand.muted else Brand.onStrong.copy(alpha = 0.72f)
+    val shape = RoundedCornerShape(24.dp)
+    Row(
+        modifier.padding(horizontal = 16.dp, vertical = 10.dp).widthIn(max = 420.dp)
+            .shadow(10.dp, shape).clip(shape).background(fill).border(1.dp, if (dark) Brand.line else Color.Transparent, shape)
+            .heightIn(min = 44.dp).padding(start = if (hasMark) 11.dp else 18.dp, end = 18.dp, top = 9.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        when {
+            working -> Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(18.dp), color = ink, strokeWidth = 2.dp)
+            }
+            done -> Box(Modifier.size(24.dp).clip(CircleShape).background(Brand.good), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Check, null, tint = Brand.onGood, modifier = Modifier.size(16.dp))
+            }
+            failed -> Box(Modifier.size(24.dp).clip(CircleShape).background(Brand.crit), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Close, null, tint = Brand.onCrit, modifier = Modifier.size(16.dp))
+            }
+        }
+        Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(head, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (detail != null) Text(detail, fontSize = 12.5.sp, color = quiet, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
     }
 }

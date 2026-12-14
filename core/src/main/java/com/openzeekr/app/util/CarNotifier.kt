@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import com.openzeekr.app.AppForeground
 import com.openzeekr.app.net.model.InboxMessage
 import com.openzeekr.core.R
 
@@ -53,8 +54,46 @@ object CarNotifier {
         channelsRegistered = true
     }
 
+    // ---- the car's own report of a command the user just sent ("Operation log: Flash blinkers success.")
+    //
+    // When the user taps a control in the open app, the app already shows the result on the page. The cloud
+    // then also files an "operation log" message, which would arrive as a notification saying the same thing
+    // a moment later. That echo is not posted. It is recognised by time, not by wording (the wording is the
+    // server's and follows the account's language): a message of the general or vehicle-control kind that
+    // lands shortly after a command sent from the open app. Security, charging, update, service and news
+    // messages are never held back, and a command sent while the app is NOT open (widget, watch) keeps its
+    // notification, because there it is the only confirmation.
+
+    /** Wall-clock time of the last cloud command sent while the app was open; 0 = none. */
+    @Volatile private var commandSentAtMs = 0L
+
+    /** Called when a command goes out through the cloud. Only counts while the app is on screen. */
+    fun noteCommandSent() {
+        if (AppForeground.isForeground) commandSentAtMs = System.currentTimeMillis()
+    }
+
+    private fun echoesOwnCommand(msg: InboxMessage, category: CarNotificationCategory): Boolean {
+        if (category != CarNotificationCategory.OTHER && category != CarNotificationCategory.VEHICLE) return false
+        // The stock English title, as a second way in for the moment the app is open.
+        if (AppForeground.isForeground && msg.title?.trim().equals(OPERATION_LOG_TITLE, ignoreCase = true)) return true
+        val sentAt = commandSentAtMs
+        if (sentAt == 0L) return false
+        val now = System.currentTimeMillis()
+        // By arrival (a push, seconds later) or by the message's own time (the background inbox check can
+        // deliver it minutes later; the server's clock may differ a little from the phone's).
+        val arrivedSoonAfter = now - sentAt in 0..ECHO_WINDOW_MS
+        val stampedSoonAfter = msg.timeMs?.let { it - sentAt in -ECHO_CLOCK_SKEW_MS..ECHO_WINDOW_MS } == true
+        return arrivedSoonAfter || stampedSoonAfter
+    }
+
+    private const val OPERATION_LOG_TITLE = "Operation log"
+    private const val ECHO_WINDOW_MS = 90_000L
+    private const val ECHO_CLOCK_SKEW_MS = 30_000L
+
     /** Post one car message. No-ops (via runCatching) if POST_NOTIFICATIONS isn't granted. */
     fun notify(ctx: Context, msg: InboxMessage) {
+        val category = CarNotificationCategory.forMessage(msg)
+        if (echoesOwnCommand(msg, category)) return     // already shown in the app; it stays in the inbox
         ensureChannels(ctx)
         val title = msg.title?.takeIf { it.isNotBlank() } ?: "Zeekr"
         val text = msg.body?.takeIf { it.isNotBlank() }.orEmpty()
@@ -69,7 +108,7 @@ object CarNotifier {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
         }
-        val n = NotificationCompat.Builder(ctx, CarNotificationCategory.forMessage(msg).channelId)
+        val n = NotificationCompat.Builder(ctx, category.channelId)
             .setSmallIcon(R.drawable.ic_logo)
             .setContentTitle(title)
             .setContentText(text)

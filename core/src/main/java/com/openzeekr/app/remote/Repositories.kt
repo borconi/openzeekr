@@ -115,6 +115,9 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
             guarded {
                 val cfg = store.current()
                 require(cfg.vin.isNotBlank()) { "VIN not configured" }
+                // The cloud will also report this command as an "operation log" message; when it was sent
+                // from the open app, that echo is not shown as a notification (see CarNotifier).
+                com.openzeekr.app.util.CarNotifier.noteCommandSent()
                 // The vehicle only executes remote commands for the account's ONLINE
                 // device. Stock heartbeats app/hb continuously; refresh our online
                 // status right before the command so the TSP doesn't reject execution
@@ -161,6 +164,17 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
     /** Per-VIN supported functions (drives button visibility). Fail-open on error. */
     suspend fun capabilities(): CallResult<com.openzeekr.app.net.model.VehicleCapabilities> = withContext(Dispatchers.IO) {
         guarded { com.openzeekr.app.net.model.VehicleCapabilityParse.parse(client.api.vehicleCapability().data) }
+    }
+
+    /** The car's CURRENT charge-limit setpoint as a percent (getLatestSoc returns soc = pct*10), or null
+     *  on failure. Lets the UI show the real limit even when it was changed outside OZ. */
+    suspend fun latestChargeLimitPct(): Int? = withContext(Dispatchers.IO) {
+        runCatching {
+            val data = client.api.getLatestSoc().data as? kotlinx.serialization.json.JsonObject ?: return@runCatching null
+            val soc = (data["soc"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull()
+                ?: return@runCatching null
+            (soc / 10).coerceIn(10, 100)
+        }.getOrNull()
     }
 
     /** The car's connectivity data-plan usage (eSIM "traffic volume"). VIN via X-VIN header. */

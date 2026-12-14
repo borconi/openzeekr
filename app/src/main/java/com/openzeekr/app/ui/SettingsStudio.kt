@@ -95,11 +95,14 @@ internal class StudioSettingsActions(
     val onPing: () -> Unit,
     val onCcc: () -> Unit,
     val onHeroLab: () -> Unit,
+    val onApiProbe: () -> Unit,
+    val onCmdSender: () -> Unit,
     val onDevModeOff: () -> Unit,
     val onVersionTap: () -> Unit,
     val onOpenUpdate: () -> Unit,
     val onCheckUpdates: () -> Unit,
     val onDonate: () -> Unit,
+    val onDonatePaypal: () -> Unit,
 )
 
 /**
@@ -209,6 +212,14 @@ internal fun StudioSettingsPage(
                 Text(stringResource(R.string.settings_donate).trim(), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.accent,
                     modifier = Modifier.weight(1f))
             }
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = a.onDonatePaypal),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(Icons.Filled.Favorite, null, tint = Brand.crit, modifier = Modifier.size(18.dp))
+                Text(stringResource(R.string.settings_donate_paypal).trim(), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.accent,
+                    modifier = Modifier.weight(1f))
+            }
         }
 
         // ---- version: ten taps turn developer mode on ----
@@ -236,6 +247,8 @@ internal fun StudioSettingsPage(
                 subtitle = stringResource(R.string.settings_dev_mode_on_tap), onCheckedChange = { a.onDevModeOff() })
             StudioDivider()
             StudioNavRow(stringResource(R.string.settings_hero_lab), onClick = a.onHeroLab)
+            StudioNavRow(stringResource(R.string.settings_api_probe), onClick = a.onApiProbe)
+            StudioNavRow(stringResource(R.string.settings_cmd_sender), onClick = a.onCmdSender)
         }
     }
 }

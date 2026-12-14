@@ -139,6 +139,16 @@ public class CarHandshakeClient extends Thread {
     /** True once we've sent WifiInfoRequest (id=2), whichever message triggered it. */
     private volatile boolean infoRequested = false;
 
+    // #92: WPP 4.2 head units (Bosch, Zeekr 7X) stay SILENT after we reply WifiVersionResponse (id=5) -
+    // they never send a HU-initiated WifiStartRequest and ignore our id=2. If no progress arrives, we
+    // PROMPT them with an MD-initiated WifiStartRequest (id=1); they then reply WifiStartResponse (id=7)
+    // with the projection endpoint (:9998). Set once any real progress (id=1/3/7) arrives so the fallback
+    // never fires on cars that handshake normally (your car's path is unchanged).
+    private volatile boolean handshakeProgressed = false;
+    private volatile boolean mdStartSent = false;
+    /** How long to wait for the HU to engage after id=5 before prompting with an MD-initiated id=1. */
+    private static final long MD_START_FALLBACK_MS = 2500;
+
     // Learned credentials (if ever provided / remembered)
     private volatile String lastSsid;
     private volatile String lastKey;
@@ -386,8 +396,39 @@ public class CarHandshakeClient extends Thread {
     // ---- Reader / framing ----
 
     /**
-     * Reader-driven: parse message -> perform action -> reply (synchronously).
-     * No latches, no ordering requirements, no proactive sends.
+     * #92: prompt a SILENT WPP 4.2 head unit (Bosch / Zeekr 7X). On a background thread, wait a moment
+     * after id=5; if the HU still hasn't engaged (no id=1/3/7) and Wi-Fi is ON, send an MD-initiated
+     * WifiStartRequest (id=1). Gating on isWifiEnabled() avoids wedging the HU's :9998 listener when the
+     * phone can't join the car AP. Cars that handshake normally progress before the timer and never see this.
+     */
+    private void scheduleMdWifiStartFallback() {
+        if (mdStartSent) return;
+        Thread t = new Thread(() -> {
+            try { Thread.sleep(MD_START_FALLBACK_MS); } catch (InterruptedException e) { return; }
+            if (stop || handshakeProgressed || projectionActive || mdStartSent) return;
+            OutputStream o = out;
+            if (o == null) return;
+            android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager)
+                    mContext.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm == null || !wm.isWifiEnabled()) {
+                Log.d(TAG, "MD WifiStartRequest (id=1) fallback skipped - Wi-Fi is OFF");
+                return;
+            }
+            try {
+                mdStartSent = true;
+                sendFrameSync(o, 1, WifiStartRequest.newBuilder().build());
+                Log.d(TAG, "HU silent after id=5 -> sent MD-initiated WifiStartRequest (id=1) (#92 Bosch/7X)");
+            } catch (Exception e) {
+                Log.w(TAG, "Failed to send MD WifiStartRequest (id=1)", e);
+            }
+        }, "md-wifi-start");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /**
+     * Reader-driven: parse message -> perform action -> reply (synchronously). Mostly reactive; the one
+     * exception is the #92 MD-initiated WifiStartRequest fallback for head units that go silent after id=5.
      */
     private void onIncomingFrame(int messageId, byte[] payload, OutputStream reply, String via) {
         if (stop) return;
@@ -457,6 +498,10 @@ public class CarHandshakeClient extends Thread {
                     infoRequested = true;
                     Log.d(TAG, "Sent WifiInfoRequest (id=2) after version, awaiting WifiInfoResponse (id=3)");
 
+                    // #92: if this HU is one that ignores id=2 and stays silent (Bosch WPP 4.2 / 7X),
+                    // prompt it with an MD-initiated WifiStartRequest (id=1) after a short wait.
+                    scheduleMdWifiStartFallback();
+
                     // Keepalive ping loop, as a real phone does continuously.
                     startPingLoop();
                     return;
@@ -464,6 +509,7 @@ public class CarHandshakeClient extends Thread {
 
 
                 case 3: { // WifiInfoResponse -> learn credentials (some firmwares may send this)
+                    handshakeProgressed = true;   // #92: HU engaged -> the MD id=1 fallback won't fire
                     havewificredentials=true;
                     WifiInfoResponse msg = WifiInfoResponse.parseFrom(payload);
 
@@ -483,6 +529,7 @@ public class CarHandshakeClient extends Thread {
                 }
 
                 case 1: { // WifiStartRequest = the car's projection endpoint (ip/port). Ack + maybe TCP.
+                    handshakeProgressed = true;   // #92: HU engaged -> the MD id=1 fallback won't fire
                     WifiStartRequest startReq = WifiStartRequest.parseFrom(payload);
 
                     String reqIp = startReq.hasIpAddress() ? startReq.getIpAddress() : null;
@@ -534,6 +581,45 @@ public class CarHandshakeClient extends Thread {
                             }
                         } catch (IOException e) {
                             Log.e(TAG, "TCP connect failed on WifiStartRequest", e);
+                        }
+                    }
+                    return;
+                }
+
+                case 7: { // WifiStartResponse RECEIVED = the HU's reply to our MD-initiated id=1 (#92 Bosch/7X).
+                    handshakeProgressed = true;
+                    WifiStartResponse sresp = WifiStartResponse.parseFrom(payload);
+                    String rIp = sresp.hasIpAddress() ? sresp.getIpAddress() : null;
+                    int rPort = sresp.hasPort() ? sresp.getPort() : -1;
+                    Log.d(TAG, "Got [" + via + "] WifiStartResponse (id=7) status="
+                            + (sresp.hasStatus() ? sresp.getStatus() : "?") + " ip=" + rIp + " port=" + rPort);
+                    if ((rIp == null || rIp.isEmpty() || "0.0.0.0".equals(rIp)) && wifiNetwork != null) {
+                        String car = carAddressOn(wifiNetwork);
+                        if (car != null) rIp = car;
+                    }
+                    if (rIp != null && rPort > 0) {
+                        ip = rIp; port = rPort;
+                        callbacks.onDeviceEndpoint(ip, port);
+                    }
+                    // The silent HU ignored our earlier id=2; now that it engaged, (re)drive the credential
+                    // exchange (id=2 -> id=3) so we learn the AP ssid/key and can join.
+                    if (!havewificredentials && reply != null) {
+                        sendFrameSync(reply, 2, WifiInfoRequest.newBuilder().build());
+                        infoRequested = true;
+                        Log.d(TAG, "Sent WifiInfoRequest (id=2) after WifiStartResponse (id=7)");
+                    }
+                    // If we already have the AP joined + endpoint, open projection right away.
+                    if (!projectionActive && wifiNetwork != null && ip != null && !ip.isEmpty() && port > 0) {
+                        try {
+                            openTcpOverWifi(ip, port);
+                            callbacks.onBootstrapComplete();
+                            if (reply != null) {
+                                sendFrameSync(reply, 6, WifiConnectStatus.newBuilder()
+                                        .setStatus(WifiStatus.STATUS_SUCCESS).build());
+                                Log.d(TAG, "Replied [" + via + "] WifiConnectStatus (id=6) SUCCESS");
+                            }
+                        } catch (IOException e) {
+                            Log.e(TAG, "TCP connect failed on WifiStartResponse", e);
                         }
                     }
                     return;

@@ -343,10 +343,10 @@ private fun ProximityCard(deps: Deps) {
                 }
                 Switch(
                     // The persisted setting is the source of truth; the foreground key service reacts to
-                    // it. GATED on a proximity calibration existing (same as the Key-tab toggle): without
-                    // measured door/6 m anchors approach-unlock is unavailable.
-                    checked = cfg.proximityEnabled && cfg.isProximityCalibrated,
-                    enabled = cfg.isProximityCalibrated,
+                    // it. Enabled once a key is provisioned; calibration is optional tuning (uncalibrated it
+                    // runs on default sensitivity presets), so it no longer blocks the feature.
+                    checked = cfg.proximityEnabled,
+                    enabled = deps.ble.hasCredential,
                     onCheckedChange = { on ->
                         deps.config.update { it.copy(proximityEnabled = on) }
                         if (on) {

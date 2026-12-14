@@ -65,6 +65,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -100,6 +102,7 @@ import com.openzeekr.app.ble.DkProvisioning
 import com.openzeekr.app.ui.theme.Brand
 import com.openzeekr.app.net.ReleaseInfo
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 private enum class Tab(@StringRes val labelRes: Int, val icon: ImageVector) {
     VEHICLE(R.string.nav_tab_vehicle, Icons.Filled.DirectionsCar),
@@ -120,7 +123,22 @@ fun AppRoot(deps: Deps) {
     val snackbarHost = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
-    val snackbar: (String) -> Unit = { msg -> scope.launch { snackbarHost.showSnackbar(msg) } }
+    val accessibility = androidx.compose.ui.platform.LocalAccessibilityManager.current
+    val snackbar: (String) -> Unit = { msg ->
+        scope.launch {
+            if (!Brand.isStudio) snackbarHost.showSnackbar(msg)
+            else {
+                // Studio: one message at a time. A new one replaces what is showing, so "Flash" with its
+                // spinner turns into the tick the moment the result is in, instead of the result waiting
+                // in a queue behind it. How long it stays depends on what it says (see studioToastMillis),
+                // stretched by the system's accessibility timeout setting where one is set.
+                snackbarHost.currentSnackbarData?.dismiss()
+                val base = studioToastMillis(msg)
+                val millis = accessibility?.calculateRecommendedTimeoutMillis(base, containsIcons = true, containsText = true) ?: base
+                withTimeoutOrNull(millis) { snackbarHost.showSnackbar(msg, duration = SnackbarDuration.Indefinite) }
+            }
+        }
+    }
 
     // Flow (mirrors the stock app): logged out -> Settings/login; logged in but no
     // key yet -> Key provisioning; once provisioned -> Controls, and the foreground
@@ -438,7 +456,23 @@ fun AppRoot(deps: Deps) {
                 }
             }
         },
-        snackbarHost = { SnackbarHost(snackbarHost) },
+        // On-brand command feedback: the stock Material3 snackbar is a bright inverse-surface pill that
+        // reads as an "ugly toast" against the Studio look. Render it on the brand surface with rounded
+        // corners and the accent action colour instead.
+        snackbarHost = {
+            SnackbarHost(snackbarHost) { data ->
+                // Studio: a compact status pill (spinner, tick or cross) instead of a bar across the page.
+                if (Brand.isStudio) StudioToast(data.visuals.message)
+                else Snackbar(
+                    snackbarData = data,
+                    shape = RoundedCornerShape(14.dp),
+                    containerColor = Brand.surface2,
+                    contentColor = Brand.text,
+                    actionColor = Brand.accent,
+                    dismissActionContentColor = Brand.muted,
+                )
+            }
+        },
     ) { pad ->
         val m = Modifier.padding(pad)
         when (selectedTab) {
@@ -550,6 +584,14 @@ fun AppRoot(deps: Deps) {
     // button) sets the persisted flag so it never appears again.
     if (!cfg.supportNoteShown) {
         val dismiss = { deps.config.update { it.copy(supportNoteShown = true) } }
+        val openDonateUrl = { url: String ->
+            runCatching {
+                pushCtx.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }.onFailure { snackbar(context.getString(R.string.nav_couldnt_open_link)) }
+            dismiss()
+        }
         AlertDialog(
             onDismissRequest = dismiss,
             title = { Text(stringResource(R.string.nav_hello_title)) },
@@ -560,23 +602,19 @@ fun AppRoot(deps: Deps) {
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    runCatching {
-                        pushCtx.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse(REVOLUT_URL))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    }.onFailure { snackbar(context.getString(R.string.nav_couldnt_open_link)) }
-                    dismiss()
-                }) { Text(stringResource(R.string.nav_support)) }
+                Row {
+                    TextButton(onClick = { openDonateUrl(REVOLUT_URL) }) { Text(stringResource(R.string.donate_revolut)) }
+                    TextButton(onClick = { openDonateUrl(PAYPAL_URL) }) { Text(stringResource(R.string.donate_paypal)) }
+                }
             },
             dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.nav_maybe_later)) } },
         )
     }
 }
 
-/** Donate/support link, shared by the one-time "hello" support note here and the Settings donate row. */
+/** Donate/support links, shared by the one-time "hello" support note here and the Settings donate rows. */
 internal const val REVOLUT_URL = "https://revolut.me/emilimpd"
+internal const val PAYPAL_URL = "https://paypal.me/eborconi"
 
 /** Share end/expiry epoch (ms, or seconds) -> short local date. Tolerates seconds-precision values. */
 private fun formatShareDate(epoch: Long): String {

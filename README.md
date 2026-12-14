@@ -68,6 +68,8 @@ token of appreciation is genuinely welcome (never expected):
 
 **→ [revolut.me/emilimpd](https://revolut.me/emilimpd)**
 
+**→ [paypal.me/eborconi](https://paypal.me/eborconi)**
+
 ## What it does
 
 Legend: ✅ working & verified · 🟡 built but **unverified** (may or may not work) · 🔴 not working yet.

@@ -3,6 +3,35 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## [0.3.2] - 2026-12-14
+
+### Fixed
+- **Android Auto no longer starts on its own, and is far more stable on the Zeekr 7X.** Android Auto now
+  starts only when your phone actually connects to the car's audio - opening the official Zeekr app (or
+  any other app) can no longer wake it up away from the car. On the Zeekr 7X (Bosch head unit) the
+  connection now completes reliably, even with the phone locked, and the stuck head unit that used to
+  need a two-wheel infotainment reboot no longer happens. (#90, #92)
+- **Fewer permissions.** The app no longer asks for "Display over other apps", so strict banking apps
+  no longer flag it, and "Physical activity" is only requested once you set up the Bluetooth key.
+- **Car animation.** Drag the car to spin it and see it from more angles; the wheels now roll in step
+  with your road speed and in the right direction. (#93)
+- **The Bluetooth key no longer disturbs Android Auto.** The key's positioning beacon is now
+  advertise-only, so the car's head unit can no longer latch onto it and interfere with Android Auto.
+
+### Added
+- **Zeekr X (BX1E) digital key over Bluetooth.** The Zeekr X uses a newer generation of the key
+  protocol than other Zeekr models. The app now detects a Zeekr X by its VIN and speaks its dialect, so
+  pairing and the certificate exchange complete; every other model is unchanged. This is new - please
+  test and report on #3. Thanks to @dpincus and the testers on #3.
+- **Open and close the tailgate, including over Bluetooth.** (#94)
+- **Safe zones follow the car's location.** Auto-lock and walk-away lock now stand down entirely while
+  the car is parked inside one of your safe zones.
+- **The lock-screen key panel only appears near the car.** The double-press volume panel first checks
+  that the car is in Bluetooth range, so it no longer pops up when you are nowhere near it.
+- **PayPal** donation option alongside Revolut.
+
+This release also includes the 0.3.1 sign-in fix.
+
 ## [0.3.1] - 2026-12-02
 
 ### Fixed

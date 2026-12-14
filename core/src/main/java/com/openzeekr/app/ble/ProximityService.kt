@@ -183,12 +183,14 @@ class ProximityService : Service() {
      * manual lock/unlock connects on demand. The [ProximityController] only reads RSSI off this live
      * session; it never connects or disconnects, so the two can't fight over the GATT.
      */
-    /** True when at least one auto-proximity option is enabled and calibrated - the only consumer of the
-     *  background presence scan + keep-alive. When false we run nothing (0 battery) and manual control
-     *  connects on demand. Matches ProximityController.runApproach's start condition. */
+    /** True when at least one auto-proximity option is enabled - the only consumer of the background
+     *  presence scan + keep-alive. When false we run nothing (0 battery) and manual control connects on
+     *  demand. Runs on the measured anchors when calibrated, otherwise on the default sensitivity presets -
+     *  calibration can't complete on some cars (uncalibrated phone + car that drops the coef upload), so it
+     *  must NOT block the feature. */
     private fun autoProximityWanted(deps: Deps): Boolean {
         val c = deps.config.config.value
-        return c.proximityEnabled && c.isProximityCalibrated && (c.autoUnlockOnApproach || c.autoLockOnWalkAway)
+        return c.proximityEnabled && (c.autoUnlockOnApproach || c.autoLockOnWalkAway)
     }
 
     private suspend fun keepConnected(deps: Deps) {
@@ -268,7 +270,7 @@ class ProximityService : Service() {
             // Don't run the controller if both halves of the proximity feature are off (unlock-on-approach
             // AND lock-on-walk-away) - it would spin and do nothing. The two sub-flags are read inside the
             // controller; this just avoids starting it when neither is wanted.
-            val wanted = cfg.proximityEnabled && cfg.isProximityCalibrated &&
+            val wanted = cfg.proximityEnabled &&
                 (cfg.autoUnlockOnApproach || cfg.autoLockOnWalkAway)
             if (wanted && !running) runCatching { deps.proximity.start() }
             else if (!wanted && running) runCatching { deps.proximity.stop() }

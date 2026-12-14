@@ -34,6 +34,7 @@ fun iconFor(cmd: Command): ImageVector = when (cmd) {
     Command.AC_ON, Command.AC_OFF, Command.CABIN_ON, Command.CABIN_OFF, Command.CLIMATE_ZAF -> Icons.Filled.Air
     Command.DEFROST_ON, Command.DEFROST_OFF -> Icons.Filled.AcUnit
     Command.SEAT_HEAT_ON, Command.SEAT_HEAT_OFF, Command.STEER_WHEEL_ON, Command.STEER_WHEEL_OFF -> Icons.Filled.Thermostat
+    Command.SEAT_COOL_RCE2 -> Icons.Filled.AcUnit
     Command.FRAGRANCE_ON, Command.FRAGRANCE_OFF -> Icons.Filled.LocalFlorist
     Command.FRIDGE_ON, Command.FRIDGE_OFF -> Icons.Filled.Kitchen
     Command.ENGINE_START, Command.ENGINE_STOP -> Icons.Filled.PowerSettingsNew

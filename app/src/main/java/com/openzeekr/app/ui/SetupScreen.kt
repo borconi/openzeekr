@@ -151,7 +151,7 @@ fun SetupScreen(
         }
     }
     // The master switch only counts once calibrated; its halves, distances and zones show when both hold.
-    val passiveOn = cfg.proximityEnabled && cfg.isProximityCalibrated
+    val passiveOn = cfg.proximityEnabled
     fun setPassive(on: Boolean) { config.update { it.copy(proximityEnabled = on) } }
     fun openCalibration() {
         if (sessionReady) showCalib = true
@@ -294,10 +294,11 @@ fun SetupScreen(
                     Text(stringResource(R.string.setup_passive_title), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     Text(stringResource(R.string.setup_passive_subtitle), color = Brand.muted, fontSize = 12.sp)
                 }
-                // Only togglable once calibrated; the switch reads off until then.
+                // Togglable once a key is provisioned; calibration is optional tuning, not a prerequisite.
+                // Uncalibrated, proximity runs on default sensitivity presets.
                 Switch(
                     checked = passiveOn,
-                    enabled = cfg.isProximityCalibrated,
+                    enabled = ready,
                     onCheckedChange = { on -> setPassive(on) },
                     colors = brandSwitchColors(Brand.good),
                 )

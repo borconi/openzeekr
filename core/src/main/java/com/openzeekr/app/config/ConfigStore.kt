@@ -117,10 +117,10 @@ class ConfigStore private constructor(private val prefs: SharedPreferences) {
     fun setProximityCalibration(nearRssi: Int, farRssi: Int, insideRssi: Int = 0) =
         update { it.copy(calibNearRssi = nearRssi, calibFarRssi = farRssi, calibInsideRssi = insideRssi) }
 
-    /** Clear the calibration AND turn approach-unlock off: it is now gated on a calibration existing,
-     *  so a cleared calibration must not leave the proximity service running on the fixed presets. */
+    /** Clear the measured calibration anchors. Proximity stays enabled if it was on - it simply falls back
+     *  to the default sensitivity presets (calibration is optional tuning, not a prerequisite). */
     fun clearProximityCalibration() =
-        update { it.copy(calibNearRssi = 0, calibFarRssi = 0, calibInsideRssi = 0, proximityEnabled = false) }
+        update { it.copy(calibNearRssi = 0, calibFarRssi = 0, calibInsideRssi = 0) }
 
     /** Add a Sentry auto-arm exclusion zone (e.g. the user's "Home"). Appends to the persisted list. */
     fun addSentryExclusionZone(zone: GeoZone) =

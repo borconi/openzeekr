@@ -13,9 +13,11 @@ import android.media.AudioManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import com.openzeekr.app.DepsHolder
 import com.openzeekr.app.config.ConfigStore
 import com.openzeekr.app.util.Logx
 import com.openzeekr.core.R
+import kotlinx.coroutines.launch
 
 /**
  * Lock-screen force-unlock (opt-in, feature-flagged by [com.openzeekr.app.config.SecretsConfig.forceUnlockKeyCombo]).
@@ -94,8 +96,26 @@ object ForceUnlockManager {
             Logx.d("forceunlock", "screen-on during a call (audio mode=$mode) - not showing the panel")
             return
         }
-        Logx.d("forceunlock", "screen-on while locked - opening the force-unlock listen window")
-        launchViaFullScreenIntent(ctx)
+        // 5) Only bother if the car is actually within BLE range. Arming the double-press panel miles from
+        //    the car is pointless - the gesture can't reach it. isCarPresent() is instant when we're already
+        //    linked or heard the car moments ago; otherwise it's a short (~2 s) scan-only probe. This needs
+        //    Deps (the BLE manager) + a scope, so it runs off the self-contained ConfigStore-only gates above.
+        //    Fail OPEN if Deps isn't reachable (process should always have it): show the panel rather than
+        //    silently swallow the feature.
+        val deps = (ctx.applicationContext as? DepsHolder)?.deps
+        if (deps == null) {
+            Logx.w("forceunlock", "screen-on while locked - no Deps for range check, showing panel anyway")
+            launchViaFullScreenIntent(ctx)
+            return
+        }
+        deps.appScope.launch {
+            if (deps.ble.isCarPresent()) {
+                Logx.d("forceunlock", "screen-on while locked + car in BLE range - opening the listen window")
+                launchViaFullScreenIntent(ctx)
+            } else {
+                Logx.d("forceunlock", "screen-on while locked but car NOT in BLE range - skipping the panel")
+            }
+        }
     }
 
     /**

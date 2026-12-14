@@ -122,15 +122,16 @@ public class MainTaskService extends Service implements ServiceThreadPair {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        // Plain started service (no startForeground): OpenZeekr's single foreground service
-        // (ProximityService in :core) keeps the process alive. We are started via startService()
-        // from the BluetoothReceiver (broadcast temp-allowlist) or the Android Auto tab (app in
-        // the foreground), both of which permit a background service start.
+        // connectedDevice FOREGROUND service (#92): promote to foreground IMMEDIATELY so com.openzeekr.app
+        // has importance<=125, which Samsung's WifiNetworkSpecifier requires even when the BLE Digital Key
+        // service (ProximityService in :core) is NOT running. We are started via startForegroundService
+        // (BluetoothReceiver / AA tab), so startForeground MUST be called right away or the OS kills us.
+        startForegroundNow();
         Log.d(TAG,"onStartCommand: "+intent);
         // START_NOT_STICKY: do NOT let the system re-deliver a null intent and auto-restart us in
         // the background. BluetoothReceiver restarts us on the next ACL_CONNECTED, and the Android
         // Auto tab can start us manually.
-        if (intent == null) return START_NOT_STICKY;
+        if (intent == null) { stopSelf(); return START_NOT_STICKY; }   // stopSelf drops the FGS notification
 
         targetAddress = intent.getStringExtra(BluetoothReceiver.EXTRA_DEVICE_ADDRESS);
 
@@ -467,6 +468,44 @@ public class MainTaskService extends Service implements ServiceThreadPair {
      */
     private void updateNotification(String text) {
         io.aawireless.wirelessaamanipulator.status.AppStatus.setConnectionStage(text);
+    }
+
+    private static final String FGS_CHANNEL_ID = "aa_link";
+    private static final int FGS_NOTIF_ID = 0x0A1A;
+
+    /**
+     * Promote to a connectedDevice foreground service (#92). This is what gives com.openzeekr.app
+     * importance<=125 so Samsung's WifiNetworkSpecifier accepts the car-AP join even when the BLE Digital
+     * Key service isn't running and the screen is off. Safe to call repeatedly. Never crashes the service.
+     */
+    private void startForegroundNow() {
+        try {
+            android.app.NotificationManager nm = getSystemService(android.app.NotificationManager.class);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null
+                    && nm.getNotificationChannel(FGS_CHANNEL_ID) == null) {
+                android.app.NotificationChannel ch = new android.app.NotificationChannel(
+                        FGS_CHANNEL_ID, "Android Auto link", android.app.NotificationManager.IMPORTANCE_LOW);
+                ch.setShowBadge(false);
+                nm.createNotificationChannel(ch);
+            }
+            android.app.Notification.Builder b = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                    ? new android.app.Notification.Builder(this, FGS_CHANNEL_ID)
+                    : new android.app.Notification.Builder(this);
+            android.app.Notification n = b
+                    .setContentTitle("OpenZeekr - Android Auto")
+                    .setContentText("Linking to the car's head unit")
+                    .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                    .setOngoing(true)
+                    .build();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(FGS_NOTIF_ID, n,
+                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+            } else {
+                startForeground(FGS_NOTIF_ID, n);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "startForeground(connectedDevice) failed", e);
+        }
     }
 
     private void updateLocation() throws SecurityException{

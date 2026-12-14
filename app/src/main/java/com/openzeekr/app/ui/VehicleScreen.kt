@@ -61,7 +61,9 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -213,6 +215,15 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     // builds without the packs keep the classic hero card.
     val heroFx = remember { Hero3dFx() }
     val hero3d = remember(model.key) { Hero3dAssets.available(ctx, model.key) }
+    // Read the car's REAL charge-limit setpoint once (getLatestSoc), so the charge UI reflects a limit
+    // set from the car / official app / another phone instead of the last value OZ itself set. Best-effort:
+    // leaves the stored value untouched if the read fails. Both the hero card and the charge sheet seed
+    // from cfg.chargeLimitPct, so updating it here is enough.
+    LaunchedEffect(cfg.vin) {
+        deps.control.latestChargeLimitPct()?.let { real ->
+            if (real != deps.config.current().chargeLimitPct) deps.config.update { it.copy(chargeLimitPct = real) }
+        }
+    }
 
     // On success also kick a spaced status-refresh burst so the on-screen state (lock/windows/charge/
     // climate…) catches up once the car applies the command, instead of lagging to the next routine
@@ -243,7 +254,9 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     fun door(lockIt: Boolean) {
         val n = if (lockIt) ctx.getString(R.string.vehicle_lock) else ctx.getString(R.string.vehicle_unlock)
         lockBusy = true
-        fire(n) { try { deps.vehicleControl.send(if (lockIt) Command.LOCK else Command.UNLOCK) } finally { lockBusy = false } }
+        // bleConnectFallback: if the cloud leg fails (offline car), bring the DK session up on demand and
+        // lock/unlock over BLE - so lock/unlock works standing next to an offline car, ignoring cloud status.
+        fire(n) { try { deps.vehicleControl.send(if (lockIt) Command.LOCK else Command.UNLOCK, bleConnectFallback = true) } finally { lockBusy = false } }
     }
 
     // What the rendered hero car shows. The pack's camera looks at the car's RIGHT-hand side ("near"). Which
@@ -273,19 +286,25 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     // cloud power-opened (RDU_2) and also reads "Open". A cloud-only, non-powered car can only UNLATCH the
     // boot, so it honestly reads "Unlock". When the boot is already open, a powered tailgate closes it.
     val trunkPowered = caps.tailgate
+    // Close is possible EITHER over a live BLE session (CTRL_TRUNK_LOCK 0x07 closes the boot directly)
+    // OR via the cloud powered tailgate (RDL_2). The BLE close must not be gated on the powered-tailgate
+    // capability flag: on cars whose caps.tailgate isn't detected, an open boot used to fall through to
+    // TRUNK_UNLOCK and re-open instead of closing ("trunk won't close over BLE"). If BLE 0x07 isn't
+    // confirmed by the car, send() falls back to the cloud close anyway.
+    val trunkCanClose = bleReady || trunkPowered
     val trunkCmd = when {
-        trunkOpen && trunkPowered -> Command.TRUNK_LOCK   // powered close
+        trunkOpen && trunkCanClose -> Command.TRUNK_LOCK  // close: BLE 0x07, or cloud RDL_2 on a powered tailgate
         bleReady -> Command.TRUNK_UNLOCK                  // BLE pops it open
         trunkPowered -> Command.TRUNK_OPEN                // cloud power-open (RDU_2)
         else -> Command.TRUNK_UNLOCK                      // cloud latch release only
     }
     val trunkLabel = when {
-        trunkOpen && trunkPowered -> stringResource(R.string.vehicle_label_close)
+        trunkOpen && trunkCanClose -> stringResource(R.string.vehicle_label_close)
         bleReady || trunkPowered -> stringResource(R.string.vehicle_label_open)
         else -> stringResource(R.string.vehicle_unlock)
     }
     val trunkHint = stringResource(when {
-        trunkOpen && trunkPowered -> R.string.vehicle_trunk_hint_close
+        trunkOpen && trunkCanClose -> R.string.vehicle_trunk_hint_close
         bleReady || trunkPowered -> R.string.vehicle_trunk_hint_open
         else -> R.string.vehicle_trunk_hint_unlock
     })
@@ -1191,13 +1210,11 @@ internal fun rememberSeatControl(
             ServiceParameter("SH.$pos.duration", "15"), ServiceParameter("SV.$pos", "false"),
         ),
     )
+    // Seat cooling goes via RCE_2 + rce.ventilation.<physical-pos> = level (the manufacturer app's path),
+    // NOT the old ZAF SV.<pos> that was never confirmed to actuate. level 0 = off.
     fun sendCool(n: Int) = onCmd(
-        Command.CLIMATE_ZAF,
-        if (n == 0) listOf(ServiceParameter("SV.$pos", "false"))
-        else listOf(
-            ServiceParameter("SV.$pos", "true"), ServiceParameter("SV.$pos.level", n.toString()),
-            ServiceParameter("SV.$pos.duration", "15"), ServiceParameter("SH.$pos", "false"),
-        ),
+        Command.SEAT_COOL_RCE2,
+        listOf(ServiceParameter("rce.ventilation.${rceVentPos(pos)}", n.toString())),
     )
 
     // Each key change (a tap) cancels the previous delay, so only the settled final level is sent.
@@ -1210,18 +1227,35 @@ internal fun rememberSeatControl(
         delay(SEAT_DEBOUNCE_MS); sendCool(n); coolPending = null
     }
 
+    // FLUSH ON CLOSE: closing the climate sheet removes this control from composition, which cancels the
+    // debounce LaunchedEffect above mid-delay - so a level set in the last 500 ms was never sent ("set seat
+    // heat to 3, close, reopen -> back to 1"). On dispose, fire any still-pending level immediately. onCmd
+    // launches on the screen-level scope (survives the sheet), so the command completes after we're gone.
+    val pendingHeatNow = rememberUpdatedState(heatPending)
+    val pendingCoolNow = rememberUpdatedState(coolPending)
+    DisposableEffect(Unit) {
+        onDispose {
+            pendingHeatNow.value?.let { sendHeat(it) }
+            pendingCoolNow.value?.let { sendCool(it) }
+        }
+    }
+
     return SeatControl(
         heat, cool,
         cycleHeat = {
             val n = (heat + 1) % 4; heat = n; if (n > 0) cool = 0
             lastTouchMs = System.currentTimeMillis()
-            coolPending = null   // heat wins; sendHeat>0 also turns cooling off at the car
+            // Heat and cool are now DIFFERENT services (ZAF vs RCE_2), so turning heat on must send an
+            // explicit vent-off (RCE_2 level 0) rather than relying on one combined command. Pending 0
+            // fires sendCool(0); when turning heat OFF, leave cooling as-is.
+            coolPending = if (n > 0) 0 else null
             heatPending = n
         },
         cycleCool = {
             val n = (cool + 1) % 4; cool = n; if (n > 0) heat = 0
             lastTouchMs = System.currentTimeMillis()
-            heatPending = null
+            // Symmetrically: turning cool on sends an explicit heat-off (ZAF SH false) via sendHeat(0).
+            heatPending = if (n > 0) 0 else null
             coolPending = n
         },
     )
@@ -1413,6 +1447,17 @@ private fun writeTargetTemp(ctx: android.content.Context, t: Double) {
 // long we wait for a burst of taps to settle before sending the single final level.
 private const val SEAT_OWN_WINDOW_MS = 6_000L
 private const val SEAT_DEBOUNCE_MS = 500L
+
+/** Map OZ's numeric seat position (ZAF scheme: 11=driver, 19=passenger, 21=rear-L, 29=rear-R) to the
+ *  RCE_2 physical ventilation key. LHD mapping (driver = front-left); on a RHD car the front L/R may be
+ *  swapped - revisit if an RHD owner reports cooling landing on the wrong front seat. */
+private fun rceVentPos(pos: String): String = when (pos) {
+    "11" -> "front-left"
+    "19" -> "front-right"
+    "21" -> "back-left"
+    "29" -> "back-right"
+    else -> "front-left"
+}
 
 // Remembered fridge (ZAE) target temperature (°C). Like the A/C setpoint, the car doesn't report it,
 // so keep the last value. Default 5.0 (a normal fridge temp; the box also heats above the setpoint).

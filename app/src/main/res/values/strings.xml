@@ -152,6 +152,8 @@
     <string name="settings_ble_logging">BLE logging</string>
     <string name="settings_ble_logging_desc">Logs digital-key / proximity BLE traffic (key material).</string>
     <string name="settings_hero_lab">Hero lab (graphics test)</string>
+    <string name="settings_api_probe">API probe (endpoint test)</string>
+    <string name="settings_cmd_sender">Command sender (write/BLE)</string>
     <string name="settings_pinging_vehicle">Pinging vehicle…</string>
     <string name="settings_ping_ok">Ping OK - the car replied (command link alive).</string>
     <string name="settings_ping_no_reply">Ping: no reply - not connected, or the link is wedged (connect on the Key tab and retry).</string>
@@ -182,6 +184,9 @@
     <string name="settings_credits">Thanks to the community that mapped the cloud first: Wysie, Fryyyyy, mescon.</string>
     <string name="settings_couldnt_open_link">Couldn\'t open the link</string>
     <string name="settings_donate">"  Donate: revolut.me/emilimpd"</string>
+    <string name="settings_donate_paypal">"  Or PayPal: paypal.me/eborconi"</string>
+    <string name="donate_revolut">Revolut</string>
+    <string name="donate_paypal">PayPal</string>
     <string name="settings_sign_out_confirm_title">Sign out?</string>
     <string name="settings_sign_out_confirm_body">This wipes your account (email, password, tokens, VIN) AND your digital key from this phone, and revokes the key with the car. You\'ll need to log in and re-provision to use it again.</string>
     <string name="settings_signed_out">Signed out.</string>
@@ -469,7 +474,7 @@
     <string name="setup_connecting_try_again">Connecting to the car - try Calibrate again once linked</string>
     <string name="setup_reset">Reset</string>
     <string name="setup_calib_cleared">Calibration cleared - approach unlock turned off</string>
-    <string name="setup_calib_needed">Approach unlock needs a one-time calibration walk at your car (~2 min). Until then it stays off.</string>
+    <string name="setup_calib_needed">Not calibrated yet - approach unlock/lock use estimated distances. Do the ~2 min calibration walk at your car to fine-tune them.</string>
     <string name="setup_calibrate_btn">Calibrate at your car</string>
     <string name="setup_toggle_approach_title">Auto-unlock on approach</string>
     <string name="setup_toggle_approach_sub">Unlock as you walk up to the car</string>
@@ -676,7 +681,7 @@
     <string name="ctrl_updated_fmt">updated %1$s</string>
     <string name="ctrl_proximity_unlock">Proximity unlock</string>
     <string name="ctrl_rssi_approach">RSSI approach / walk-away</string>
-    <string name="ctrl_calibrate_hint">Calibrate at your car (Key tab) to enable</string>
+    <string name="ctrl_calibrate_hint">Using estimated distances - calibrate at your car (Key tab) to fine-tune</string>
     <string name="ctrl_zone_near">NEAR → unlock</string>
     <string name="ctrl_zone_far">FAR → lock</string>
     <string name="ctrl_zone_unknown">-</string>

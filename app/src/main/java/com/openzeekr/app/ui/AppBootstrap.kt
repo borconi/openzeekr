@@ -32,7 +32,7 @@ import com.openzeekr.app.ble.ProximityService
 @Composable
 fun AppBootstrap(deps: Deps, serviceEnabled: Boolean) {
     val context = LocalContext.current
-    var foregroundReady by remember { mutableStateOf(hasAll(context, foregroundPerms())) }
+    var foregroundReady by remember { mutableStateOf(hasAll(context, foregroundPerms(serviceEnabled))) }
 
     // Background location must be requested on its own, after foreground location
     // is granted (Android 10+ hard requirement).
@@ -43,13 +43,13 @@ fun AppBootstrap(deps: Deps, serviceEnabled: Boolean) {
     val foregroundLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ ->
-        foregroundReady = hasAll(context, foregroundPerms())
+        foregroundReady = hasAll(context, foregroundPerms(serviceEnabled))
         maybeRequestBackgroundLocation(context, backgroundLauncher::launch)
     }
 
     // Ask once per process launch (dialogs are no-ops when already granted/exempt).
     LaunchedEffect(Unit) {
-        val missing = foregroundPerms().filterNot {
+        val missing = foregroundPerms(serviceEnabled).filterNot {
             ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
         }
         if (missing.isNotEmpty()) foregroundLauncher.launch(missing.toTypedArray())
@@ -71,7 +71,7 @@ fun AppBootstrap(deps: Deps, serviceEnabled: Boolean) {
 }
 
 /** Runtime permissions we request up-front (background location is requested separately). */
-private fun foregroundPerms(): List<String> = buildList {
+private fun foregroundPerms(serviceEnabled: Boolean): List<String> = buildList {
     add(Manifest.permission.ACCESS_FINE_LOCATION)
     add(Manifest.permission.ACCESS_COARSE_LOCATION)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -85,9 +85,12 @@ private fun foregroundPerms(): List<String> = buildList {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         add(Manifest.permission.POST_NOTIFICATIONS)
     }
-    // Activity Recognition (Q+ runtime perm) — the proximity motion fallback when the phone has no
-    // hardware MOTION/STATIONARY_DETECT trigger sensors, so we still notice you start walking to the car.
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    // Activity Recognition (Q+ runtime perm) is ONLY the Tier-5 motion fallback for the BLE Digital Key's
+    // walk detection, used when the phone has no hardware MOTION/STATIONARY_DETECT trigger sensors. Do NOT
+    // request it up-front (apgneto, #92) - only once the key service is actually enabled, so a fresh
+    // install (no key) never shows the "Physical activity" prompt, and modern phones use the zero-permission
+    // hardware sensors (MotionMonitor tiers 1-3) regardless.
+    if (serviceEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         add(Manifest.permission.ACTIVITY_RECOGNITION)
     }
 }

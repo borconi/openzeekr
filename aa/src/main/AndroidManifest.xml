@@ -20,7 +20,10 @@
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.READ_BASIC_PHONE_STATE" />
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- SYSTEM_ALERT_WINDOW removed (#92): strict banking apps (esp. Brazil) flag/block sideloaded APKs
+         that declare it. The connectedDevice foreground service satisfies Android's WifiNetworkSpecifier
+         importance<=125 check without an overlay, and the WPP id=1 is gated on Wi-Fi being enabled, so
+         the lock-screen Wi-Fi overlay is no longer needed. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Wake + show the Wi-Fi enabler activity over the lock screen when the BT
          handshake happens while the phone is locked and backgrounded. -->
@@ -43,11 +46,11 @@
             android:name="io.aawireless.wirelessaamanipulator.receivers.BluetoothReceiver"
             android:exported="true">
             <intent-filter>
-                <!-- A real classic-BT ACL connect is the ONLY thing that starts AA. UUID is used
-                     only to complete the AA-profile check for an already-connected device. -->
+                <!-- ACL connect is the ONLY thing that starts AA, ACL disconnect the only thing that
+                     stops it. NO UUID action: a cached-UUID broadcast (e.g. another app querying the
+                     car's SDP) must never wake this receiver. ACL-connect/disconnect only. -->
                 <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
                 <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
-                <action android:name="android.bluetooth.device.action.UUID" />
             </intent-filter>
         </receiver>
 
@@ -61,13 +64,13 @@
             android:launchMode="singleInstance"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
-        <!-- Plain (non-foreground) started service. OpenZeekr already runs ONE foreground
-             service (com.openzeekr.app.ble.ProximityService in :core) that keeps the app
-             process alive; this AA bridge runs under that umbrella, started with
-             startService() from the BluetoothReceiver (broadcast temp-allowlist) and the
-             Android Auto tab (app in foreground). No own notification or FGS type. -->
+        <!-- connectedDevice foreground service (#92): while AA is connecting/connected this must be a
+             foreground service so com.openzeekr.app has importance<=125, which Samsung's
+             WifiNetworkSpecifier requires even when the BLE Digital Key (ProximityService) is NOT running.
+             The FOREGROUND_SERVICE / FOREGROUND_SERVICE_CONNECTED_DEVICE perms come from :core via merge. -->
         <service
             android:name="io.aawireless.wirelessaamanipulator.services.MainTaskService"
+            android:foregroundServiceType="connectedDevice"
             android:exported="false" />
     </application>
 

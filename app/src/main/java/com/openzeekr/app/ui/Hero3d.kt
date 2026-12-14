@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -94,7 +95,14 @@ import kotlin.math.roundToInt
  *
  * Turntable: a pack may also carry "spin" frames - the whole car, shut, turned in equal steps about its own
  * axis under the same camera and lights (frame 0 is the hero itself, so it is null). Dragging sideways on the
- * hero scrubs through them; the moving parts and effects exist only at the hero angle.
+ * hero scrubs through them.
+ *
+ * Stops: a pack may also carry "stops" - the hero's own layer set (body, every moving part in every pose, door
+ * glass, lamps) rendered again at a few evenly spaced turntable angles. After a drag the car comes to rest on
+ * the nearest stop and stays there, showing its real doors, windows and lamps from that side. While it is being
+ * dragged it is the shut turntable car. Driving and charging exist only at the hero angle, so the car turns
+ * back there when either starts. "Near" and "far" in part names always mean the same doors of the car (near =
+ * its right-hand side), whichever side a stop shows; a stop's manifest says which parts show and in what order.
  */
 
 private const val HERO3D_ROOT = "cars/hero3d"
@@ -163,6 +171,16 @@ class Hero3dFx {
 
 internal class H3Layer(val bmp: ImageBitmap, val x: Float, val y: Float)
 
+/** The layer set of one stop: the car from another angle with its own moving parts. The body picture already
+ *  has the ground shadow under it and the wheels in it (nothing drives at a stop). */
+internal class H3Stop(
+    val body: H3Layer,
+    val partOrder: List<String>,
+    val parts: Map<String, List<H3Layer?>>,
+    val glass: Map<String, List<H3Layer?>>,
+    val lights: H3Layer?, val lightsTail: H3Layer?,
+)
+
 internal class H3Pack(
     val w: Int, val h: Int, val steps: Int,
     /** Rolling radius in metres, so the wheels turn at the right rate for the road speed. */
@@ -175,10 +193,19 @@ internal class H3Pack(
     val parts: Map<String, List<H3Layer?>>,
     val glass: Map<String, List<H3Layer?>>,
     val wheelFrames: List<List<H3Layer>>, val wheelSmear: List<H3Layer>,
-    val lights: H3Layer?, val neonLines: H3Layer?, val neonGlow: H3Layer?,
+    /** What the lit lamps add to the picture, drawn additively: head lamps, and (when they show from this side)
+     *  the tail lamps as a picture of their own, because they sit on the tailgate and must not light up in
+     *  mid-air while it is open. */
+    val lights: H3Layer?, val lightsTail: H3Layer?,
+    val neonLines: H3Layer?, val neonGlow: H3Layer?,
     /** Number of turntable angles (0 = no turntable in this pack) and a loader that tints one of them. */
     val spinCount: Int, val spinFrame: (Int) -> H3Layer?,
-)
+    /** Which stops this pack has layers for (index = stop number; stop 0 is the hero itself, so always false;
+     *  empty = no stops), and a loader that tints one stop's layers. */
+    val stopReady: BooleanArray, val stopLayers: (Int) -> H3Stop?,
+) {
+    val stopCount: Int get() = stopReady.size
+}
 
 object Hero3dAssets {
     private var cacheKey: String? = null
@@ -263,18 +290,27 @@ object Hero3dAssets {
             val steps = m.getInt("steps")
             val carX = m.getJSONArray("car_x")
             val carY = m.optJSONArray("car_y")
-            val order = m.getJSONArray("part_order").let { a -> List(a.length()) { a.getString(it) } }
-            val partsJ = m.getJSONObject("parts")
-            val parts = order.associateWith { name ->
-                val arr = partsJ.getJSONArray(name)
-                List(arr.length()) { i -> painted(ctx, dir, arr.optJSONObject(i), tint, curve) }
+            // The hero and every stop describe their moving parts the same way.
+            fun partNames(o: JSONObject): List<String> = o.getJSONArray("part_order").let { a -> List(a.length()) { a.getString(it) } }
+            fun partFrames(o: JSONObject, names: List<String>): Map<String, List<H3Layer?>> {
+                val partsJ = o.getJSONObject("parts")
+                return names.associateWith { name ->
+                    val arr = partsJ.getJSONArray(name)
+                    List(arr.length()) { i -> painted(ctx, dir, arr.optJSONObject(i), tint, curve) }
+                }
             }
-            val glassJ = m.optJSONObject("glass") ?: JSONObject()
-            val glass = glassJ.keys().asSequence().associateWith { name ->
-                val arr = glassJ.getJSONArray(name)
-                List(arr.length()) { i -> plain(ctx, dir, arr.optJSONObject(i)) }
+            fun glassFrames(o: JSONObject): Map<String, List<H3Layer?>> {
+                val glassJ = o.optJSONObject("glass") ?: JSONObject()
+                return glassJ.keys().asSequence().toList().associateWith { name ->
+                    val arr = glassJ.getJSONArray(name)
+                    List(arr.length()) { i -> plain(ctx, dir, arr.optJSONObject(i)) }
+                }
             }
+            val order = partNames(m)
+            val parts = partFrames(m, order)
+            val glass = glassFrames(m)
             val spinJ = m.optJSONObject("spin")?.optJSONArray("frames")
+            val stopsJ = m.optJSONObject("stops")?.optJSONArray("list")
             val wheelsJ = m.getJSONArray("wheels")
             val wheelFrames = List(wheelsJ.length()) { wi ->
                 val fr = wheelsJ.getJSONObject(wi).getJSONArray("frames")
@@ -293,10 +329,25 @@ object Hero3dAssets {
                 partOrder = order, parts = parts, glass = glass,
                 wheelFrames = wheelFrames, wheelSmear = wheelSmear,
                 lights = plain(ctx, dir, m.optJSONObject("lights")),
+                lightsTail = plain(ctx, dir, m.optJSONObject("lights_tail")),
                 neonLines = plain(ctx, dir, m.optJSONObject("neon_lines")),
                 neonGlow = plain(ctx, dir, m.optJSONObject("neon_glow")),
                 spinCount = spinJ?.length() ?: 0,
                 spinFrame = { i -> painted(ctx, dir, spinJ?.optJSONObject(i), tint, curve) },
+                stopReady = BooleanArray(stopsJ?.length() ?: 0) { j -> j != 0 && stopsJ?.optJSONObject(j) != null },
+                stopLayers = { j ->
+                    val sj = stopsJ?.optJSONObject(j)
+                    val stopBody = sj?.let { painted(ctx, dir, it.optJSONObject("body"), tint, curve) }
+                    if (sj == null || stopBody == null) null
+                    else {
+                        val names = partNames(sj)
+                        H3Stop(
+                            stopBody, names, partFrames(sj, names), glassFrames(sj),
+                            lights = plain(ctx, dir, sj.optJSONObject("lights")),
+                            lightsTail = plain(ctx, dir, sj.optJSONObject("lights_tail")),
+                        )
+                    }
+                },
             )
         }.getOrNull()
         synchronized(this@Hero3dAssets) { cacheKey = id; cached = pack }
@@ -399,12 +450,46 @@ private fun Hero3dCanvas(p: H3Pack, status: Hero3dStatus, fx: Hero3dFx, spin: Li
     // (and any car's black roof and sills) would otherwise lose its outline. Only a light background skips it.
     val pool = if (MaterialTheme.colorScheme.background.luminance() < 0.2f) 1f else 0f
 
-    // Drag sideways to turn the car. Away from the home angle the pre-rendered turntable frame is shown (car
-    // shut, no effects); a moment after letting go the car turns back home and the live hero takes over again.
-    var spinDeg by remember { mutableFloatStateOf(0f) }
+    // Drag sideways to turn the car. While it turns, the pre-rendered turntable frame is shown (car shut, no
+    // effects). With stops in the pack the car then comes to rest on the nearest one and stays there, drawn from
+    // that stop's own layers, so doors, windows and lamps are live from that side too. Without stops - and while
+    // the car is driving or charging, which only the home angle can show - it turns back home a moment after
+    // letting go, and the live hero takes over again.
+    val stopStep = if (p.stopCount > 0) 360f / p.stopCount else 0f
+    var restStop by rememberSaveable { mutableStateOf(0) }
+    val rest = if (restStop in 1 until p.stopCount && p.stopReady[restStop]) restStop else 0
+    var spinDeg by remember { mutableFloatStateOf(rest * stopStep) }
+    /** True from the start of a drag until the car has come to rest again. */
+    var turning by remember { mutableStateOf(false) }
+    val busy by rememberUpdatedState(moving || status.charging)
     val spinScope = rememberCoroutineScope()
     val spinJob = remember { arrayOfNulls<Job>(1) }
     val spinDecay = remember { exponentialDecay<Float>(frictionMultiplier = 1.4f) }
+    val turnHome: suspend () -> Unit = {
+        val home = (spinDeg / 360f).roundToInt() * 360f      // the nearer way round
+        animate(spinDeg, home, animationSpec = tween(900, easing = FastOutSlowInEasing)) { v, _ -> spinDeg = v }
+        spinDeg = 0f
+        restStop = 0
+        turning = false
+    }
+    // Driving or charging starts while the car rests on another stop: turn it back to where that is shown.
+    LaunchedEffect(busy) {
+        if (busy && !turning && spinDeg != 0f) {
+            spinJob[0]?.cancel()
+            turning = true
+            spinJob[0] = spinScope.launch { turnHome() }
+        }
+    }
+    // The layers of the stop the car rests on, tinted in the background; until they are ready the turntable
+    // frame of that angle stands in (the same car, shut). Only one stop is held at a time.
+    var stopSet by remember(p) { mutableStateOf<Pair<Int, H3Stop>?>(null) }
+    LaunchedEffect(p, rest) {
+        if (stopSet?.first != rest) stopSet = null
+        if (rest == 0 || stopSet != null) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.Default) { runCatching { p.stopLayers(rest) }.getOrNull() }
+        if (loaded != null) stopSet = rest to loaded
+    }
+    val stopNow: H3Stop? = stopSet?.takeIf { !turning && it.first == rest && spinDeg == rest * stopStep }?.second
     val spinN = spin.size
     val spinLayer: H3Layer? = if (spinN < 2) null else {
         val idx = Math.floorMod((spinDeg / (360f / spinN)).roundToInt(), spinN)
@@ -418,14 +503,26 @@ private fun Hero3dCanvas(p: H3Pack, status: Hero3dStatus, fx: Hero3dFx, spin: Li
         fun settle(velocity: Float) {
             spinJob[0] = spinScope.launch {
                 AnimationState(spinDeg, velocity.coerceIn(-1500f, 1500f)).animateDecay(spinDecay) { spinDeg = value }
-                delay(2500)
-                val home = (spinDeg / 360f).roundToInt() * 360f      // the nearer way round
-                animate(spinDeg, home, animationSpec = tween(900, easing = FastOutSlowInEasing)) { v, _ -> spinDeg = v }
-                spinDeg = 0f
+                val nearest = if (stopStep > 0f) (spinDeg / stopStep).roundToInt() else 0
+                val j = if (p.stopCount > 0) Math.floorMod(nearest, p.stopCount) else 0
+                if (stopStep > 0f && !busy && (j == 0 || p.stopReady[j])) {
+                    // Come to rest on the nearest stop (stop 0 is home).
+                    animate(spinDeg, nearest * stopStep, animationSpec = tween(380, easing = FastOutSlowInEasing)) { v, _ -> spinDeg = v }
+                    spinDeg = j * stopStep
+                    restStop = j
+                    if (busy) {
+                        turnHome()
+                    } else {
+                        turning = false
+                    }
+                } else {
+                    delay(2500)
+                    turnHome()
+                }
             }
         }
         detectHorizontalDragGestures(
-            onDragStart = { spinJob[0]?.cancel(); tracker.resetTracking() },
+            onDragStart = { spinJob[0]?.cancel(); turning = true; tracker.resetTracking() },
             onHorizontalDrag = { change, dx ->
                 tracker.addPosition(change.uptimeMillis, change.position)
                 spinDeg += dx * SPIN_DEG_PER_PX * p.w / size.width
@@ -454,6 +551,33 @@ private fun Hero3dCanvas(p: H3Pack, status: Hero3dStatus, fx: Hero3dFx, spin: Li
                 val floorY = p.carBottom - 0.05f * ch
                 lightPool(cx, floorY, min(0.62f * cw, maxRx), min(0.24f * ch, p.h - floorY), 0.24f * pool)
             }
+            /** The moving parts, back to front, each in its current pose. Returns whether every door is shut. */
+            fun partStack(order: List<String>, parts: Map<String, List<H3Layer?>>, glass: Map<String, List<H3Layer?>>): Boolean {
+                var doorsShut = true
+                for (name in order) {
+                    val frames = parts[name] ?: continue
+                    val idx = ((amounts[name] ?: 0f) * p.steps).roundToInt().coerceIn(0, frames.size - 1)
+                    if (idx > 0 && name.startsWith("door")) doorsShut = false
+                    // A null frame is a pose with nothing to draw: a shut door on the side facing away from
+                    // the camera is already part of the body layer; only its open frames are separate.
+                    layer(frames[idx])
+                    // The glass of a shut camera-side door is its own layer so that the windows can slide down.
+                    if (idx == 0) glass[name]?.let { g -> layer(g[(window * p.steps).roundToInt().coerceIn(0, g.size - 1)]) }
+                }
+                return doorsShut
+            }
+            /** The flash: head lamps always, tail lamps only while the tailgate that carries them is shut. */
+            fun lamps(head: H3Layer?, tail: H3Layer?) {
+                layer(head, alpha = flash.value, blend = BlendMode.Plus)
+                val tailgateShut = ((amounts["tailgate"] ?: 0f) * p.steps).roundToInt() == 0
+                if (tailgateShut) layer(tail, alpha = flash.value, blend = BlendMode.Plus)
+            }
+            if (stopNow != null) {
+                layer(stopNow.body)     // shadow, car and wheels in one picture
+                partStack(stopNow.partOrder, stopNow.parts, stopNow.glass)
+                lamps(stopNow.lights, stopNow.lightsTail)
+                return@scale
+            }
             if (spinLayer != null) {
                 layer(spinLayer)        // shadow and car in one picture
                 return@scale
@@ -464,25 +588,18 @@ private fun Hero3dCanvas(p: H3Pack, status: Hero3dStatus, fx: Hero3dFx, spin: Li
 
             p.wheelFrames.forEachIndexed { i, frames ->
                 if (frames.isEmpty()) return@forEachIndexed
-                val idx = ((wheelDeg / p.wheelStepDeg) * frames.size).toInt().coerceIn(0, frames.size - 1)
+                val step = ((wheelDeg / p.wheelStepDeg) * frames.size).toInt().coerceIn(0, frames.size - 1)
+                // The packs' wheel frames were rendered turning the reverse way (frame k is the wheel turned
+                // BACK by k steps), so driving forward plays them from the end: 0, n-1, n-2, ...
+                val idx = (frames.size - step) % frames.size
                 layer(frames[idx], alpha = 1f)
                 layer(p.wheelSmear.getOrNull(i), alpha = smear)
             }
 
-            var doorsShut = true
-            for (name in p.partOrder) {
-                val frames = p.parts[name] ?: continue
-                val idx = ((amounts[name] ?: 0f) * p.steps).roundToInt().coerceIn(0, frames.size - 1)
-                // A closed far-side door is already part of the body layer; only its open frames are separate.
-                if (idx == 0 && name.startsWith("door_far")) continue
-                if (idx > 0 && name.startsWith("door")) doorsShut = false
-                layer(frames[idx])
-                // The glass of a shut near door is its own layer so that the windows can slide down.
-                if (idx == 0) p.glass[name]?.let { g -> layer(g[(window * p.steps).roundToInt().coerceIn(0, g.size - 1)]) }
-            }
+            val doorsShut = partStack(p.partOrder, p.parts, p.glass)
             if (doorsShut) p.glass["all"]?.let { g -> layer(g[(window * p.steps).roundToInt().coerceIn(0, g.size - 1)]) }
 
-            layer(p.lights, alpha = flash.value, blend = BlendMode.Plus)
+            lamps(p.lights, p.lightsTail)
 
             if (charge > 0.005f) {
                 // Drawn into its own additive layer and then faded at the edges, so the lit part ends softly

@@ -2,7 +2,10 @@ package io.aawireless.wirelessaamanipulator.receivers;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -16,12 +19,12 @@ import io.aawireless.wirelessaamanipulator.services.MainTaskService;
 import io.aawireless.wirelessaamanipulator.storage.SelectionStore;
 
 /**
- * The ONLY entry point that starts the Android Auto projection: a real classic-Bluetooth ACL
- * connect/disconnect. Nothing else starts it - no A2DP signal, no cached-UUID broadcast without a
- * live connection, no manual start. On ACL_CONNECTED we start ONLY if the device is the car we want
- * AND it advertises the Android Auto BT profile UUID; a live ACL means we are genuinely at the car.
- * ACTION_UUID only COMPLETES that UUID check for a device whose ACL is still up - it is not an
- * independent trigger, so a stale cached-UUID broadcast out of range can never start us.
+ * The ONLY entry points that control the Android Auto projection: a real classic-Bluetooth ACL
+ * CONNECT (start) and ACL DISCONNECT (stop). Nothing else - no ACTION_UUID, no SDP fetch, no A2DP
+ * signal, no manual start. ACTION_UUID is deliberately NOT handled or even registered: another app
+ * querying the car's SDP fires a cached-UUID broadcast that used to start AA far from the car. On
+ * ACL_CONNECTED we start when the device is the pinned car (SPECIFIC mode), or - in ANY mode - when it
+ * ALREADY has the Android Auto BT profile cached (no SDP fetch). A live ACL means we are at the car.
  */
 public class BluetoothReceiver extends BroadcastReceiver {
     public static final String EXTRA_DEVICE_ADDRESS = "extra_device_address";
@@ -77,6 +80,15 @@ public class BluetoothReceiver extends BroadcastReceiver {
         );
         if (device == null) return;
 
+        // Only a CLASSIC/dual, BONDED device is a candidate (the car's A2DP/HFP bond, over which AA runs).
+        // The car ALSO advertises a rotating random-MAC BLE address (DEVICE_TYPE_LE, BOND_NONE - the DK
+        // beacon "Zeekr363") that fires ACL_CONNECTED every few minutes; it is never an AA connect, so
+        // ignore all LE and all non-bonded devices here (apgneto, #92). This also stops the churn.
+        if (device.getBondState() != BluetoothDevice.BOND_BONDED
+                || device.getType() == BluetoothDevice.DEVICE_TYPE_LE) {
+            return;
+        }
+
         if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
             // THE ONLY start path. A live classic ACL means we are physically at the car.
             ACL_CONNECTED_ADDRS.add(device.getAddress());
@@ -85,19 +97,11 @@ public class BluetoothReceiver extends BroadcastReceiver {
             return;
         }
 
-        if (BluetoothDevice.ACTION_UUID.equals(action)) {
-            // NOT an independent trigger: this only completes the UUID check for a device whose ACL
-            // is STILL up (we fetched its SDP from the ACL path). If the ACL is not up, this is a
-            // stale/cached UUID broadcast (e.g. another app woke the adapter while the car is out of
-            // range) and must never start us.
-            if (!isAclConnected(device.getAddress())) {
-                Log.d(TAG, "ACTION_UUID ignored - no live ACL (not at the car): " + device.getAddress());
-                return;
-            }
-            maybeStart(context, device);
-            return;
-        }
-
+        // DELIBERATELY no ACTION_UUID handling. The ONLY triggers are ACL_CONNECTED (start) and
+        // ACL_DISCONNECTED (stop) - nothing else, ever. ACTION_UUID was removed because another app
+        // (e.g. opening the official Zeekr app) makes the BT stack re-query the bonded car's SDP, which
+        // fired a cached-UUID broadcast and started AA far from the car. We do not fetch SDP and do not
+        // listen for its result; the AA-profile check below uses ONLY already-cached UUIDs.
         if (BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action)) {
             Log.d(TAG, "ACL_DISCONNECTED: " + device.getName() + " / " + device.getAddress());
             ACL_CONNECTED_ADDRS.remove(device.getAddress());
@@ -111,30 +115,93 @@ public class BluetoothReceiver extends BroadcastReceiver {
     }
 
     /**
-     * Start MainTaskService only if this just-connected device is the car we want AND it advertises
-     * the Android Auto BT profile UUID. Called only from the live-ACL paths, so "we are at the car"
-     * is already guaranteed. If the AA UUID is not cached yet, fetch it via SDP; the ACTION_UUID
-     * result re-enters here (still ACL-gated), so we never start without a confirmed AA profile.
+     * Start MainTaskService on a real ACL connect. ACL-ONLY: we NEVER fetch SDP or wait for ACTION_UUID
+     * (that path is what woke AA far from the car). In SPECIFIC mode the pinned car is the identity, so a
+     * live ACL to it is enough to start. In ANY mode we require the Android Auto profile to be ALREADY
+     * cached (no fetch) so we don't start AA for arbitrary BT devices.
      */
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     private void maybeStart(Context context, BluetoothDevice device) {
-        // Identity: in SPECIFIC mode fire ONLY for the pinned device; ANY mode accepts any AA device.
-        if (!SelectionStore.isAnyMode(context) && !SelectionStore.matches(context, device.getAddress())) {
-            Log.d(TAG, "Ignoring " + device.getAddress()
-                    + " (specific mode, selected=" + SelectionStore.getSelectedAddress(context) + ")");
+        boolean specificMode = !SelectionStore.isAnyMode(context);
+        if (specificMode) {
+            if (!SelectionStore.matches(context, device.getAddress())) {
+                Log.d(TAG, "Ignoring " + device.getAddress()
+                        + " (specific mode, selected=" + SelectionStore.getSelectedAddress(context) + ")");
+                return;
+            }
+            Log.d(TAG, "Pinned car ACL-connected: " + device.getName() + " / " + device.getAddress());
+            confirmAudioThenStart(context, device);
             return;
         }
-        // Must advertise the Android Auto BT profile UUID.
+        // ANY mode: only start for a device that ALREADY advertises the AA profile (cached UUIDs; no SDP).
         if (hasAndroidAutoProfile(device)) {
-            Log.d(TAG, "AA device at the car -> starting: " + device.getName() + " / " + device.getAddress());
-            startMainService(context, device);
-            ourDevice = device;
+            Log.d(TAG, "AA device ACL-connected: " + device.getName() + " / " + device.getAddress());
+            confirmAudioThenStart(context, device);
             return;
         }
-        // UUID not cached yet: fetch it. ACTION_UUID re-enters maybeStart (still ACL-gated).
-        boolean requested = device.fetchUuidsWithSdp();
-        Log.d(TAG, "No AA UUID yet for " + device.getAddress() + " - fetchUuidsWithSdp=" + requested);
+        Log.d(TAG, "ANY mode, no cached AA UUID for " + device.getAddress() + " - not starting (ACL-only, no SDP fetch)");
     }
+
+    /**
+     * Final gate before we start AA: a classic AUDIO profile (A2DP or HFP/HEADSET) must actually be up.
+     * Android Auto rides the car's classic audio bond, so really getting in the car always brings A2DP/HFP
+     * up. A BLE/Digital-Key link to the car (e.g. opening the official Zeekr app, or our own key connecting)
+     * fires ACL_CONNECTED but NEVER a classic audio profile - that is the false start users keep hitting.
+     * So we require audio. If it is not up at ACL time it may still be coming up (A2DP connects just after
+     * the ACL), so we wait briefly OFF the main thread (goAsync) and start only if audio appears; if it
+     * never does, we do NOT start. This keeps ACL_CONNECTED as the trigger while making "we are really in
+     * the car" the condition.
+     */
+    @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
+    private void confirmAudioThenStart(Context context, BluetoothDevice device) {
+        if (hasClassicAudioLink(context)) {
+            startAndRemember(context, device);
+            return;
+        }
+        final PendingResult pending = goAsync();
+        final Context app = context.getApplicationContext();
+        new Thread(() -> {
+            try {
+                for (int i = 0; i < AUDIO_WAIT_STEPS; i++) {
+                    try { Thread.sleep(AUDIO_WAIT_STEP_MS); } catch (InterruptedException ignored) {}
+                    if (hasClassicAudioLink(app)) {
+                        Log.d(TAG, "classic audio came up after ACL -> starting: " + device.getAddress());
+                        startAndRemember(app, device);
+                        return;
+                    }
+                }
+                Log.d(TAG, "ACL to " + device.getAddress() + " but no classic audio (A2DP/HFP) within "
+                        + (AUDIO_WAIT_STEPS * AUDIO_WAIT_STEP_MS) + "ms - not an in-car connect (BLE/Digital-Key link), NOT starting");
+            } finally {
+                pending.finish();
+            }
+        }, "aa-audio-confirm").start();
+    }
+
+    private void startAndRemember(Context context, BluetoothDevice device) {
+        Log.d(TAG, "in-car audio confirmed -> starting MainTaskService: " + device.getName() + " / " + device.getAddress());
+        startMainService(context, device);
+        ourDevice = device;
+    }
+
+    /** CONNECTED or CONNECTING on A2DP or HFP = a real classic-audio (in-car) link. Adapter-wide (no
+     *  per-device API), but the ACL is already scoped to the bonded/pinned car. BLE links never show here. */
+    @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
+    private static boolean hasClassicAudioLink(Context context) {
+        BluetoothManager mgr = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
+        BluetoothAdapter adapter = mgr != null ? mgr.getAdapter() : null;
+        if (adapter == null) return false;
+        return isUp(adapter.getProfileConnectionState(BluetoothProfile.A2DP))
+                || isUp(adapter.getProfileConnectionState(BluetoothProfile.HEADSET));
+    }
+
+    private static boolean isUp(int state) {
+        return state == BluetoothProfile.STATE_CONNECTED || state == BluetoothProfile.STATE_CONNECTING;
+    }
+
+    /** How long to wait for the car's classic audio to come up after the ACL before giving up (8 x 500ms). */
+    private static final int AUDIO_WAIT_STEPS = 8;
+    private static final long AUDIO_WAIT_STEP_MS = 500L;
 
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     private static boolean hasAndroidAutoProfile(BluetoothDevice device) {
@@ -152,10 +219,15 @@ public class BluetoothReceiver extends BroadcastReceiver {
         Intent serviceIntent = new Intent(context, MainTaskService.class);
         serviceIntent.putExtra(EXTRA_DEVICE_ADDRESS, device.getAddress());
         serviceIntent.putExtra(EXTRA_DEVICE_NAME, device.getName());
-        // Plain started service, not a foreground service: OpenZeekr's single FGS
-        // (ProximityService in :core) owns the foreground. Delivering this broadcast puts the
-        // app on the temporary background-start allowlist, so startService() is permitted here.
-        context.startService(serviceIntent);
-        Log.d(TAG, "MainTaskService started for AA device: " + device.getName() + " / " + device.getAddress());
+        // Start as a FOREGROUND service (#92): MainTaskService promotes itself to a connectedDevice FGS so
+        // com.openzeekr.app has importance<=125 for the car-AP WifiNetworkSpecifier even when the BLE key
+        // service isn't running. Receiving this broadcast puts us on the temporary background-start
+        // allowlist, which permits startForegroundService() here; the service then calls startForeground().
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.startForegroundService(serviceIntent);
+        } else {
+            context.startService(serviceIntent);
+        }
+        Log.d(TAG, "MainTaskService started (FGS) for AA device: " + device.getName() + " / " + device.getAddress());
     }
 }

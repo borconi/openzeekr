@@ -88,6 +88,11 @@ class RealDkSession(
     // How long [control] waits for the optional 0x0112 result after the 0x0111 receipt ack.
     private val RESULT_WINDOW_MS = 600L
 
+    // DK framing version for THIS car's session (0x03 default, 0x06 for Zeekr X / BX1E). Set from the
+    // credential VIN in [establish]; every outbound frame is encoded with it. Inbound reassembly accepts
+    // either version, so this only governs what we SEND. See DkProtocol.versionForVin.
+    @Volatile private var protoVer: Byte = DkProtocol.VER_ZEEKR
+
     // DEBUG: when set (during [probeControl]), every decrypted inbound frame is also handed here so
     // the probe can log exactly what the car sends back (opcode + body). Null in normal operation.
     @Volatile private var probeSink: ((Int, ByteArray) -> Unit)? = null
@@ -105,6 +110,11 @@ class RealDkSession(
             ?: throw IllegalStateException("no DK credential provisioned (enrol + key-info first)")
         DkPayload.resetSeq()
         cryptoReady = false
+        // Pick the framing version for this car up front: Zeekr X (BX1E) = v6 (FE 06 + short confirm),
+        // everything else = v3. Governs every frame we send this session, incl. the 0x0101 confirm.
+        protoVer = DkProtocol.versionForVin(cred.vin)
+        if (protoVer != DkProtocol.VER_ZEEKR)
+            Logx.d("dk", "DK framing version = 0x%02x (Zeekr X / BX1E) for vin=${cred.vin}".format(protoVer.toInt() and 0xFF))
 
         // 0) PAIRING EPOCH — 0x0101 CONNECT_CONFIRM -> 0x0102 DK_STATUS (AES-128-CBC
         //    under connectKey = VIN ⊕ hex(broadcastRnd)). The 0x0102 carries an errCode
@@ -307,11 +317,18 @@ class RealDkSession(
         val digest = DkCrypto.sha256(rnd)
         val idx = digest[0].toInt() and 0x0f
         val sha = digest.copyOfRange(idx, idx + 8)
-        return DkPayload.wrap(nSeq, ts,
+        // Common head for BOTH versions: initState(1) ‖ dkID(4) ‖ sha(8) ‖ phoneId(8).
+        val head =
             byteArrayOf((initState and 0xFF).toByte()) +   // initState
             cred.dkIdBytes +           // dkID = hexToBytes(bookId) (4B, e.g. 8000a6af) — NOT numeric dkId
             sha +                      // sha (8B)
-            cred.phoneId8 +            // phoneId = deviceId[0:8]
+            cred.phoneId8              // phoneId = deviceId[0:8]
+        // Zeekr X (v6) STOPS here: 27B plaintext -> 32B body, round-trip VERIFIED byte-exact against a
+        // stock X btsnoop. The X drops the whole calibration tail below and calibrates via 0x0195 (ch2).
+        if (DkProtocol.isZeekrX(cred.vin)) return DkPayload.wrap(nSeq, ts, head)
+        // v3 (every other Zeekr): append the calibration tail -> 43B plaintext -> 48B body.
+        return DkPayload.wrap(nSeq, ts,
+            head +
             cred.phoneType3 +          // phoneType(3) = mobileCode bytes (stock p0/n)
             cred.bigCalibHash4 +       // bigCalibrationDataHash(4) = SHA256(coefBigParam)[0:4]
             cred.smallCalibHash4 +     // smallCalibrationDataHash(4) = SHA256(coefSmallParam)[0:4]
@@ -412,6 +429,17 @@ class RealDkSession(
             }
             lastVerifiedMs = System.currentTimeMillis()
             Logx.d("dk", "control 0x%02x: 0x0111 ${receiptSummary(recvBody, sentSeq)}".format(ctrl))
+            // The 0x0111 receipt carries a status code (bytes 6..7; 0x1000 = OK). A non-OK code means the
+            // car got the frame but did NOT accept it - notably 0x1040 = cmdNotSupport (the opcode isn't
+            // supported, needs parameters, or is gated). We used to ignore this and report CONFIRMED on the
+            // bare 0x0111, which falsely "succeeded" for unsupported commands. Treat non-0x1000 as REJECTED.
+            val recvCode = if (recvBody.size >= 8)
+                ((recvBody[6].toInt() and 0xFF) shl 8) or (recvBody[7].toInt() and 0xFF) else 0x1000
+            if (recvCode != 0x1000) {
+                val name = if (recvCode == 0x1040) " (cmdNotSupport)" else ""
+                Logx.w("dk", "control 0x%02x: 0x0111 code=0x%04x$name -> REJECTED".format(ctrl, recvCode))
+                return ControlResult.REJECTED
+            }
             // A 0x0112 result may follow; a non-zero errCode = the car rejected it. (Observed
             // successful unlocks send only 0x0111, so absence of 0x0112 counts as CONFIRMED.)
             val resBody = withTimeoutOrNull(RESULT_WINDOW_MS) { result.await() }
@@ -640,7 +668,7 @@ class RealDkSession(
         val plain = DkPayload.wrap(nSeq, ts, fullTail)
         Logx.d("dkframe", "-> ${hex(cmdId)} plain(${plain.size})=${hexOf(plain)}")
         val body = if (DkProtocol.isEncrypted(cmdId)) DkCrypto.gcmEncrypt(sKey, iv, plain) else plain
-        val frame = DkFrame(cmdId, instTypeFor(cmdId), body).encode()
+        val frame = DkFrame(cmdId, instTypeFor(cmdId), body).encode(protoVer)
         return transport.write(cmdId, frame)
     }
 
@@ -678,7 +706,7 @@ class RealDkSession(
             // handshake/calibration frame against a stock capture and find any clean-room divergence.
             Logx.d("dkframe", "-> ${hex(cmdId)} plain(${plainBody.size})=${hexOf(plainBody)}")
             val body = if (encrypt) DkCrypto.gcmEncrypt(sKey, iv, plainBody) else plainBody
-            val frame = DkFrame(cmdId, instTypeFor(cmdId), body).encode()
+            val frame = DkFrame(cmdId, instTypeFor(cmdId), body).encode(protoVer)
             if (!transport.write(cmdId, frame)) throw IllegalStateException("write failed for cmd ${hex(cmdId)}")
             // Name the stalled step in the error so a tester's screenshot alone tells us WHERE the
             // handshake died (e.g. "sent 0x103, no 0x104" = cert exchange never came back).
@@ -761,7 +789,7 @@ class RealDkSession(
             0x10, 0x00,   // status 0x1000 = OK, as stock sends
         )
         val plain = nSeqTs + tail                    // plaintext (0xFFFE is not in the GCM set)
-        val frame = DkFrame(DkProtocol.CMD_A2V_ACK, DkProtocol.INST_ACK, plain).encode()
+        val frame = DkFrame(DkProtocol.CMD_A2V_ACK, DkProtocol.INST_ACK, plain).encode(protoVer)
         transport.write(DkProtocol.CMD_A2V_ACK, frame)
     }
 

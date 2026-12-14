@@ -183,25 +183,29 @@ class Deps(context: Context) {
             val zones = cfg.proximityExclusionZones
             if (zones.isEmpty()) {
                 false
-            } else when (sentryAutoArm.phoneZoneStateFast(zones)) {
-                // PRIMARY: the phone has a cached fix - trust it (offline-safe, no cloud read).
-                true -> true
-                false -> false
-                // No usable phone fix - fall back to the car's last cloud position (needs connectivity /
-                // a recent status poll; absent when offline). Only trust a non-zero, posCanBeTrusted fix.
-                null -> {
-                    val pos = vehicleState.state.value?.basicVehicleStatus?.position
-                    val carLat = pos?.latitude
-                    val carLng = pos?.longitude
-                    val carTrusted = pos?.posCanBeTrusted != false   // null = assume trusted
-                    if (carLat != null && carLng != null && carTrusted && (carLat != 0.0 || carLng != 0.0)) {
-                        sentryAutoArm.isPointInAnyZone(carLat, carLng, zones)
-                    } else {
-                        // Neither the phone nor the car can place us: do NOT silently fail-open. Proceed
-                        // with the lock/unlock (return false) but say why, so a tester's log shows it.
+            } else {
+                // #42: the zone describes where the CAR is parked, so the car's own position is the
+                // authoritative source - its GPS fix at park time is stable and accurate. The phone's
+                // indoor fix drifts, and OEM battery management (Samsung/Xiaomi) can freeze lastLocation
+                // on a stale PRE-arrival position that reads as "not home", which then locks the car
+                // inside a trusted zone (the exact bug testers hit). So trust a non-zero, posCanBeTrusted
+                // CAR fix FIRST. Only when the car can't be placed (offline / never polled) do we fall
+                // back to the phone - and then only a FRESH phone fix; a stale one must not decide.
+                val pos = vehicleState.state.value?.basicVehicleStatus?.position
+                val carLat = pos?.latitude
+                val carLng = pos?.longitude
+                val carTrusted = pos?.posCanBeTrusted != false   // null = assume trusted
+                if (carLat != null && carLng != null && carTrusted && (carLat != 0.0 || carLng != 0.0)) {
+                    sentryAutoArm.isPointInAnyZone(carLat, carLng, zones)
+                } else when (sentryAutoArm.phoneZoneStateFast(zones, maxAgeMs = EXCLUSION_PHONE_FIX_MAX_AGE_MS)) {
+                    true -> true
+                    false -> false
+                    // Neither a trusted car fix nor a FRESH phone fix: do NOT silently fail-open. Proceed
+                    // with the lock/unlock (return false) but say why, so a tester's log shows it.
+                    null -> {
                         com.openzeekr.app.util.Logx.d(
                             "prox",
-                            "exclusion-zone check: no phone fix AND no trusted car position " +
+                            "exclusion-zone check: no trusted car position AND no fresh phone fix " +
                                 "- proceeding with the proximity action (fail toward acting)",
                         )
                         false
@@ -212,4 +216,11 @@ class Deps(context: Context) {
     )
     /** Call after the base URL / sign algo changes so the HTTP client rebuilds. */
     fun onEndpointChanged() = apiClient.rebuild()
+
+    companion object {
+        /** #42: when the car can't be placed and we fall back to the phone's cached fix, reject a fix
+         *  older than this - a frozen pre-arrival location must not decide a lock. 3 min is fresh enough
+         *  to be real yet old enough not to reject a normally-cached fix. */
+        private const val EXCLUSION_PHONE_FIX_MAX_AGE_MS = 3 * 60_000L
+    }
 }

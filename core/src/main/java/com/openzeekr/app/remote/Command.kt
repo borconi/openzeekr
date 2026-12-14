@@ -74,6 +74,12 @@ enum class Command(
     // serviceParameters set via extraParams. Used by the per-seat heat/cool grid so each seat's
     // SH.<pos>/SV.<pos> keys are sent alone (no other seat's key tags along).
     CLIMATE_ZAF("Climate", Category.CLIMATE, "ZAF", "start"),
+    // Seat VENTILATION (cooling) is a SEPARATE service from heating. Stock cools via serviceId RCE_2
+    // with keys rce.ventilation.{front-left,front-right,back-left,back-right} = level
+    // (SeatWindOnCommandCreator). RCE_2 is NOT in ECARX_SERVICE_IDS, so it routes on System A
+    // (ms-remote-control) like the rest. OZ previously used ZAF SV.<pos> (unverified) and an older plain
+    // "RCE" that never actuated; this matches the manufacturer app's actual path. Params via extraParams.
+    SEAT_COOL_RCE2("Seat Cool", Category.CLIMATE, "RCE_2", "start"),
     FRAGRANCE_ON("Fragrance On", Category.COMFORT, "RFD", "start"),
     FRAGRANCE_OFF("Fragrance Off", Category.COMFORT, "RFD", "stop", listOf(ServiceParameter("channel_id", "0"), ServiceParameter("level", "0"))),
     // ---- fridge / refrigerator ---- (serviceId ZAE, from Frideg{On,Off}CommandCreator in stock smali).

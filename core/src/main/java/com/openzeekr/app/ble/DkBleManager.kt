@@ -220,6 +220,13 @@ class DkBleManager(base: Context) : DkTransport {
     // mid-setup disconnect can CANCEL it — otherwise it blocks ~4 s on the notify-enable timeout and
     // then runs the DK handshake on an already-dead GATT ("write failed for 0x0101").
     private var setupJob: Job? = null
+    // One-shot guards for this physical connection. Some cars (seen on the Zeekr X) fire onMtuChanged
+    // and/or onServicesDiscovered TWICE, which otherwise launches a SECOND setupNotificationsAndEstablish:
+    // its enableNotify(2A11) collides with the first coroutine mid-handshake ("enable notify 2A11 failed"),
+    // which fail()s and tears the link down before the cert exchange (0x0104) completes. Reset on each new
+    // CONNECTED. See onConnectionStateChange / onMtuChanged / onServicesDiscovered.
+    @Volatile private var discoveryRequested = false
+    @Volatile private var setupLaunched = false
 
     // Unexpected mid-setup drops (status 19 — car/BLE-stack contention) are retried FAST via
     // reconnectLast rather than falling to the slow offloaded presence scan (~20 s). `deliberate`
@@ -659,6 +666,46 @@ class DkBleManager(base: Context) : DkTransport {
      * there). A fresh arm resets it: in range only once that registration's FIRST_MATCH says so.
      * Returns true if armed (or already armed in [mode]).
      */
+    /**
+     * Quick "is the car within BLE radio range right now?" probe for the lock-screen force-unlock: it is
+     * pointless to arm the double-key-press panel when the phone is miles from the car. Returns instantly
+     * true when we're already linked (CONNECTED/SESSION_READY) or heard a DK frame from the car in the last
+     * minute; otherwise runs a SHORT scan-only pass (never connects) over the car's own advert filter and
+     * returns true the moment it appears, false on timeout. Never throws - a missing BLUETOOTH_SCAN
+     * permission or a radio hiccup just yields false (fail-closed: no range proof -> don't pop the panel).
+     */
+    @SuppressLint("MissingPermission")
+    suspend fun isCarPresent(timeoutMs: Long = 2000L): Boolean {
+        // Already linked, or a frame arrived moments ago -> definitely in range, no scan needed.
+        if (_state.value == State.SESSION_READY || _state.value == State.CONNECTED) return true
+        val lastIn = lastInboundMs
+        if (lastIn > 0L && System.currentTimeMillis() - lastIn < PRESENCE_RECENT_MS) return true
+
+        val scanner = adapter?.bluetoothLeScanner ?: return false
+        val seen = CompletableDeferred<Boolean>()
+        val cb = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                if (!seen.isCompleted) seen.complete(true)
+            }
+            override fun onScanFailed(errorCode: Int) {
+                Logx.w("ble", "isCarPresent: scan failed ($errorCode)")
+                if (!seen.isCompleted) seen.complete(false)
+            }
+        }
+        return try {
+            val settings = ScanSettings.Builder()
+                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .build()
+            scanner.startScan(carScanFilters(), settings, cb)  // may throw w/o BLUETOOTH_SCAN
+            withTimeoutOrNull(timeoutMs) { seen.await() } ?: false
+        } catch (e: Exception) {
+            Logx.w("ble", "isCarPresent: ${e.message}")
+            false
+        } finally {
+            runCatching { scanner.stopScan(cb) }
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun armPresenceScan(mode: PresenceMode = PresenceMode.BACKGROUND): Boolean {
         if (presenceArmed && presenceMode == mode) return true
@@ -830,6 +877,7 @@ class DkBleManager(base: Context) : DkTransport {
             Logx.d("ble", "onConnectionStateChange status=$status newState=$newState")
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 _state.value = State.CONNECTED
+                discoveryRequested = false; setupLaunched = false   // fresh connection: re-arm one-shot guards
                 g.requestMtu(247)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 // A dropped link invalidates the DK session: the derived GCM keys and the
@@ -871,6 +919,9 @@ class DkBleManager(base: Context) : DkTransport {
         @SuppressLint("MissingPermission")
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
             maxChunk = (mtu - 3).coerceAtLeast(20)
+            // Guard: some cars (Zeekr X) fire onMtuChanged twice -> don't kick a second discoverServices.
+            if (discoveryRequested) { Logx.d("ble", "mtu=$mtu (duplicate onMtuChanged - ignored)"); return }
+            discoveryRequested = true
             Logx.d("ble", "mtu=$mtu maxChunk=$maxChunk -> discoverServices")
             g.discoverServices()
         }
@@ -885,6 +936,11 @@ class DkBleManager(base: Context) : DkTransport {
             Logx.d("ble", "services discovered: ch1w=${chWrite1 != null} ch1n=${chNotify1 != null} " +
                 "ch2w=${chWrite2 != null} ch2n=${chNotify2 != null}")
             if (chWrite1 == null || chNotify1 == null) { fail("DK characteristics missing"); return }
+            // Guard: a duplicate onServicesDiscovered (seen on the Zeekr X) must NOT launch a second
+            // setup coroutine - the second's enableNotify collides with the first mid-handshake and
+            // tears the link down before the cert exchange completes.
+            if (setupLaunched) { Logx.d("ble", "onServicesDiscovered duplicate - setup already running, ignored"); return }
+            setupLaunched = true
             setupJob = scope.launch { setupNotificationsAndEstablish(g) }
         }
 
@@ -1095,14 +1151,24 @@ class DkBleManager(base: Context) : DkTransport {
     override suspend fun write(cmd: Int, framed: ByteArray): Boolean = writeLock.withLock {
         val g = gatt ?: return false
         val ch = (if (DkProtocol.isChannel2(cmd)) chWrite2 else chWrite1) ?: return false
-        Logx.d("ble", "-> frame cmd=0x${cmd.toString(16)} ${DkProtocol.name(cmd)} ${framed.size}B")
-        for (chunk in DkFragmenter.split(framed, maxChunk)) {
+        // Match the stock app's on-wire write behaviour. On the Zeekr X (v6) stock sends every DK frame as
+        // a WRITE COMMAND (no-response) in <=244-byte GATT writes; our WRITE-with-response + MTU-3 chunks
+        // (proven on v3 cars) make the X silently drop the multi-fragment cert (no 0x0104). Match stock ONLY
+        // for the X so the v3 path is untouched. onCharacteristicWrite still fires for no-response writes, so
+        // the per-chunk ack-wait keeps the writes paced (and avoids overflowing the no-response buffer).
+        val isX = DkProtocol.isZeekrX(credential?.vin)
+        val writeType = if (isX) BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                        else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        val chunkSize = if (isX) minOf(maxChunk, DkProtocol.X_MAX_CHUNK) else maxChunk
+        Logx.d("ble", "-> frame cmd=0x${cmd.toString(16)} ${DkProtocol.name(cmd)} ${framed.size}B" +
+            if (isX) " (X: write-cmd, chunk=$chunkSize)" else "")
+        for (chunk in DkFragmenter.split(framed, chunkSize)) {
             val ack = CompletableDeferred<Boolean>(); writeAck = ack
             val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                g.writeCharacteristic(ch, chunk, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothGatt.GATT_SUCCESS
+                g.writeCharacteristic(ch, chunk, writeType) == BluetoothGatt.GATT_SUCCESS
             } else {
                 @Suppress("DEPRECATION") run {
-                    ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                    ch.writeType = writeType
                     ch.value = chunk
                     g.writeCharacteristic(ch)
                 }
@@ -1138,7 +1204,13 @@ class DkBleManager(base: Context) : DkTransport {
         val settings = AdvertiseSettings.Builder()
             .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)    // stock mode=2
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)        // stock txPower=3
-            .setConnectable(true)                                            // stock connectable=true
+            // INTENTIONAL deviation from stock (which advertises connectable=true): we advertise
+            // NON-connectable (ADV_NONCONN_IND). The 0x7F99 positioning beacon is only READ for RSSI
+            // (passive entry) and the phone always initiates the DK GATT link as Central, so dropping
+            // inbound connectability loses nothing - but it stops the Bosch 7X head unit from connecting
+            // INTO our beacon as an unbonded RPA and wedging its Android Auto bootstrap (#92, apgneto;
+            // validated on-car: passive entry still 100%). Flip back to true if a car ever needs to dial in.
+            .setConnectable(false)                                           // anti-Bosch (#92); stock=true
             .setTimeout(0)                                                   // stock timeout=0
             .build()
         val data = AdvertiseData.Builder()
@@ -1195,6 +1267,8 @@ class DkBleManager(base: Context) : DkTransport {
         /** Stable request code for the offloaded presence-scan PendingIntent (arm/disarm must
          *  build an equal PendingIntent, so the request code + intent action are fixed). */
         private const val PRESENCE_REQUEST_CODE = 0x2ee5  // "ZEE(kr)"
+        // A DK frame heard within this window means the car is in range without re-scanning (isCarPresent).
+        private const val PRESENCE_RECENT_MS = 60_000L
         private const val SCAN_TIMEOUT_MS = 20_000L
         /** Give up on a direct connectGatt that hasn't called back. An in-range, advertising car
          *  connects in ~1-2 s; silence this long means a stale (rotated) address. */

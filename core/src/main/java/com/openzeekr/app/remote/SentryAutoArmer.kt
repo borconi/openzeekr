@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.LocationServices
@@ -134,13 +135,22 @@ class SentryAutoArmer(
      * walk-away lock must still work).
      */
     @SuppressLint("MissingPermission")
-    suspend fun phoneZoneStateFast(zones: List<GeoZone>): Boolean? {
+    suspend fun phoneZoneStateFast(zones: List<GeoZone>, maxAgeMs: Long? = null): Boolean? {
         if (zones.isEmpty()) return false
         if (!hasLocationPermission()) return null
         val client = runCatching { LocationServices.getFusedLocationProviderClient(appCtx) }.getOrNull() ?: return null
         val loc = withTimeoutOrNull(FAST_LOCATION_TIMEOUT_MS) {
             runCatching { awaitLocation { client.lastLocation } }.getOrNull()
         } ?: return null
+        // #42: an optional age bound lets a latency-insensitive caller (the LOCK gate) reject a FROZEN
+        // cached fix. Aggressive OEM battery management can leave lastLocation parked on a pre-arrival
+        // position for hours; without this, that stale fix reads as "outside" and the car gets locked
+        // inside a trusted zone. Returning null here routes the caller to the car's own position instead.
+        // maxAgeMs == null keeps the as-is behaviour (the sentry "am I home" path tolerates a stale fix).
+        if (maxAgeMs != null) {
+            val ageMs = (SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos) / 1_000_000L
+            if (ageMs > maxAgeMs) return null
+        }
         return enclosingZone(loc, zones) != null
     }
 

@@ -106,6 +106,8 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
     var status by remember { mutableStateOf("") }
     var signingIn by remember { mutableStateOf(false) }
     var showHeroLab by remember { mutableStateOf(false) }
+    var showApiProbe by remember { mutableStateOf(false) }
+    var showCmdSender by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
     // Which log category is pending a sensitive-data confirmation: "http", "ble", or null.
     var pendingLogEnable by remember { mutableStateOf<String?>(null) }
@@ -251,18 +253,22 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
             say(SettingsStatusArea.About, if (u != null) ctx.getString(R.string.settings_update_found, u.version) else ctx.getString(R.string.settings_update_latest))
         }
     }
-    fun openDonate() {
+    fun openDonateUrl(url: String) {
         runCatching {
             ctx.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(REVOLUT_URL))
+                Intent(Intent.ACTION_VIEW, Uri.parse(url))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
         }.onFailure {
             android.widget.Toast.makeText(ctx, ctx.getString(R.string.settings_couldnt_open_link), android.widget.Toast.LENGTH_SHORT).show()
         }
     }
+    fun openDonate() = openDonateUrl(REVOLUT_URL)
+    fun openDonatePaypal() = openDonateUrl(PAYPAL_URL)
 
     if (showHeroLab) { HeroLabScreen(modifier, onBack = { showHeroLab = false }); return }
+    if (showApiProbe) { ApiProbeScreen(deps, modifier, onBack = { showApiProbe = false }); return }
+    if (showCmdSender) { CommandSenderScreen(deps, modifier, onBack = { showCmdSender = false }); return }
 
     // ---- what both looks show ----
 
@@ -309,8 +315,9 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
                 onEmail = { v -> set { it.copy(email = v) } }, onPassword = { v -> set { it.copy(password = v) } }, onSignIn = ::signIn,
                 onCheckSharedCars = ::checkSharedCars, onSignOut = { confirmSignOut = true },
                 onHttpLogging = ::setHttpLogging, onBleLogging = ::setBleLogging, onPing = ::pingVehicle, onCcc = ::fetchCcc,
-                onHeroLab = { showHeroLab = true }, onDevModeOff = ::devModeOff, onVersionTap = ::versionTap,
+                onHeroLab = { showHeroLab = true }, onApiProbe = { showApiProbe = true }, onCmdSender = { showCmdSender = true }, onDevModeOff = ::devModeOff, onVersionTap = ::versionTap,
                 onOpenUpdate = { update?.let { openUpdate(it.url) } }, onCheckUpdates = ::checkUpdates, onDonate = ::openDonate,
+                onDonatePaypal = ::openDonatePaypal,
             ),
             appearance = { ThemePicker(liveCfg.theme, ::pickTheme) },
             region = { RegionSection(liveCfg, store) { deps.onEndpointChanged() } },
@@ -422,6 +429,12 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
             if (liveCfg.devMode) OutlinedButton(onClick = { showHeroLab = true }, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.settings_hero_lab))
             }
+            if (liveCfg.devMode) OutlinedButton(onClick = { showApiProbe = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.settings_api_probe))
+            }
+            if (liveCfg.devMode) OutlinedButton(onClick = { showCmdSender = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.settings_cmd_sender))
+            }
             OutlinedButton(onClick = ::pingVehicle, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.settings_ping_vehicle_btn))
             }
@@ -465,6 +478,16 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
             ) {
                 Icon(Icons.Filled.Favorite, null, tint = Brand.crit, modifier = Modifier.size(14.dp))
                 Text(stringResource(R.string.settings_donate), color = Brand.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Row(
+                Modifier.padding(top = 2.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = ::openDonatePaypal)
+                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Favorite, null, tint = Brand.crit, modifier = Modifier.size(14.dp))
+                Text(stringResource(R.string.settings_donate_paypal), color = Brand.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
         Spacer(Modifier.height(16.dp))

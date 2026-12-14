@@ -64,16 +64,12 @@ public final class WifiEnabler {
         boolean locked = isScreenLocked(app);
         boolean background = !isAppForeground(app);
 
-        // Background + locked: we can't show a panel from the background over the
-        // keyguard directly. Launch our showWhenLocked activity (allowed because we hold
-        // SYSTEM_ALERT_WINDOW) to wake the screen and present the toggle over the lock.
+        // Background + locked: we no longer show a lock-screen overlay to enable Wi-Fi (SYSTEM_ALERT_WINDOW
+        // was removed for the banking-app issue, #92). Instead the WPP handshake gates on Wi-Fi being
+        // enabled, so it simply does not start (and cannot wedge the head unit) when Wi-Fi is off. Nothing
+        // to do here but report that Wi-Fi is off.
         if (background && locked) {
-            Log.d(TAG, "Background + screen locked -> launching WifiEnableActivity over lock screen");
-            try {
-                WifiEnableActivity.launch(app);
-            } catch (Exception e) {
-                Log.w(TAG, "Failed to launch WifiEnableActivity", e);
-            }
+            Log.d(TAG, "Background + screen locked + Wi-Fi off -> not prompting (handshake is gated on Wi-Fi enabled)");
             return false;
         }
 

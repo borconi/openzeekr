@@ -16,6 +16,26 @@ object DkProtocol {
 
     const val MAGIC: Byte = 0xFE.toByte()
     const val VER_ZEEKR: Byte = 0x03
+    // Zeekr X (BX1E) runs a newer DK generation that frames every packet as `FE 06 ...` and uses a
+    // SHORTER 0x0101 confirm (truncated after phoneId - no calib tail; the X calibrates via 0x0195 on
+    // ch2). Reversed + round-trip verified from a stock X btsnoop. See versionForVin / RealDkSession.
+    const val VER_ZEEKR_X: Byte = 0x06
+    // The stock app sends every DK frame on the Zeekr X as a WRITE COMMAND (no-response, ATT 0x52) in
+    // GATT writes of at most 244 bytes (its ATT MTU was 247 -> 244-byte payload). OpenZeekr's v3 path
+    // uses WRITE-with-response + MTU-3 chunks, which works on v3 cars but makes the X SILENTLY drop the
+    // multi-fragment cert (0x0103 sent, no 0x0104). On the X we match stock exactly; see DkBleManager.write.
+    const val X_MAX_CHUNK = 244
+
+    /**
+     * DK framing version for a car, by VIN. Zeekr X (BX1E) speaks v6 (`FE 06`); every other Zeekr
+     * speaks v3 (`FE 03`). Detection is by the VIN's platform code "BX" at positions 4-5;
+     * provisional - widen if more X VINs show a different code. Null/short VIN falls back to v3.
+     */
+    fun versionForVin(vin: String?): Byte = if (isZeekrX(vin)) VER_ZEEKR_X else VER_ZEEKR
+
+    /** True for a Zeekr X (BX1E) VIN - the platform code "BX" at index 3..4. */
+    fun isZeekrX(vin: String?): Boolean =
+        vin != null && vin.length >= 5 && vin.substring(3, 5).equals("BX", ignoreCase = true)
     const val HEADER_LEN = 7          // magic(1)+ver(1)+len(2)+cmdId(2)+instType(1)
     const val CRC_LEN = 2
 

@@ -105,7 +105,7 @@ class Deps(context: Context) {
     /** Live vehicle status (foreground poll, no push) — observed by the UI. */
     val vehicleState = VehicleStatusHolder(control, appScope)
     /** Per-VIN supported functions — drives which controls the UI shows. */
-    val capabilities = CapabilityHolder(control, appScope)
+    val capabilities = CapabilityHolder(control, appScope) { config.current().vin }
 
     val ble: DkBleManager = DkBleManager.get(context)
     /** BLE-first, cloud-fallback dispatcher for actions the DK session can actuate directly. */

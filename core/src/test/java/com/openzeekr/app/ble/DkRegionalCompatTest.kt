@@ -140,6 +140,59 @@ class DkRegionalCompatTest {
         assertEquals(0, root["data"]!!.jsonArray.size)
     }
 
+    /**
+     * Regression: a real OkHttp call refuses a second chain.proceed() while the previous response body is
+     * still open. The terminal fake here enforces the same rule, which the original tests did not, so it
+     * proves the type=1 fallback still works on a real call (and that the empty primary is re-served).
+     */
+    @Test fun keyListFallbackClosesPrimaryBeforeRetrying() {
+        var openBody: TrackingBody? = null
+        val observedTypes = mutableListOf<Int?>()
+        val compat = DkRegionalCompat(
+            baseUrlProvider = { "https://la-snc-tsp-api-gw.zeekrlife.com" },
+            canSignKeyList = { true },
+            deviceIdProvider = { "dev-la" },
+            signProvider = { "sig-retry" },
+        )
+        fun client(type1Body: String) = OkHttpClient.Builder()
+            .addInterceptor(compat)
+            .addInterceptor { chain ->
+                check(openBody?.closed != false) {
+                    "cannot make a new request because the previous response is still open: please call response.close()"
+                }
+                val t = requestBodyType(chain.request())
+                observedTypes += t
+                val body = TrackingBody(if (t == 1) type1Body else """{"code":"000000","data":[]}""")
+                openBody = body
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("OK").body(body).build()
+            }
+            .build()
+
+        val req = keyListRequest("""{"deviceId":"dev-la","dkType":2,"signature":"sig-initial","type":2}""")
+        val found = client("""{"code":"000000","data":[{"dkId":"la-owner-key"}]}""")
+            .newCall(req).execute().use { it.body!!.string() }
+        assertEquals(listOf(2, 1), observedTypes)
+        assertEquals("la-owner-key", json.parseToJsonElement(found).jsonObject["data"]!!.jsonArray[0]
+            .jsonObject["dkId"]!!.jsonPrimitive.content)
+
+        observedTypes.clear(); openBody = null
+        val stillEmpty = client("""{"code":"000000","data":[]}""").newCall(req).execute().use { it.body!!.string() }
+        assertEquals(listOf(2, 1), observedTypes)
+        assertEquals(0, json.parseToJsonElement(stillEmpty).jsonObject["data"]!!.jsonArray.size)
+    }
+
+    /** A response body that records whether it was closed. */
+    private class TrackingBody(content: String) : okhttp3.ResponseBody() {
+        private val buf = Buffer().writeUtf8(content)
+        private val len = buf.size
+        var closed = false; private set
+        override fun contentType() = "application/json; charset=UTF-8".toMediaType()
+        override fun contentLength() = len
+        override fun source(): okio.BufferedSource = buf
+        override fun close() { closed = true; buf.close() }
+    }
+
     private fun keyListRequest(jsonBody: String): Request =
         Request.Builder()
             .url("https://la-snc-tsp-api-gw.zeekrlife.com/ms-tsp-dkbs-geely/api/v1.0/app/digital-key-center/key-list")

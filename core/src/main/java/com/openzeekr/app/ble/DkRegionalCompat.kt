@@ -17,6 +17,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 
 /**
@@ -95,6 +96,10 @@ class DkRegionalCompat internal constructor(
         if (root.str("code") != "000000" || !arr.isNullOrEmpty()) return primary
 
         // Primary type=2 returned 000000 with empty [] -> retry once with type=1 (LA/global owner key list).
+        // Close the primary FIRST: on a real call OkHttp refuses a second chain.proceed() while the previous
+        // response body is open ("cannot make a new request because the previous response is still open"),
+        // which the runCatching below would swallow, silently disabling the fallback. bodyStr keeps a copy.
+        primary.close()
         val payload = buildJsonObject {
             put("deviceId", deviceIdProvider())
             put("dkType", dkType)
@@ -104,18 +109,23 @@ class DkRegionalCompat internal constructor(
         val altReq = req.newBuilder()
             .post(payload.toRequestBody(JSON_MEDIA))
             .build()
-        val altResp = runCatching { chain.proceed(altReq) }.getOrNull() ?: return primary
+        val altResp = runCatching { chain.proceed(altReq) }
+            .onFailure { Logx.w("provision", "DkRegionalCompat: type=1 fallback failed: ${it.message}") }
+            .getOrNull() ?: return primary.withBody(bodyStr)
         val altBody = runCatching { altResp.peekBody(256_000).string() }.getOrNull()
         val altRoot = parseObj(altBody)
         val altArr = altRoot?.get("data") as? JsonArray
         if (altRoot?.str("code") == "000000" && !altArr.isNullOrEmpty()) {
             Logx.d("provision", "DkRegionalCompat: key-list matched ${altArr.size} key(s) via type=1 fallback")
-            primary.close()
             return altResp
         }
         altResp.close()
-        return primary
+        return primary.withBody(bodyStr)
     }
+
+    /** [this] response (already closed) re-served from its buffered [body] copy. */
+    private fun Response.withBody(body: String): Response =
+        newBuilder().body(body.toResponseBody(this.body?.contentType() ?: JSON_MEDIA)).build()
 
     private fun readRequestJson(req: Request): JsonObject? {
         val body = req.body ?: return null

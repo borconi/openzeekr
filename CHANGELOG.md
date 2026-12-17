@@ -35,6 +35,25 @@ clean-room app and is not affiliated with Zeekr.
   date it says so and offers both Lock and Unlock. The message now says "Proximity unlock" instead of
   "Lock-on-approach". (#101)
 
+- **Bluetooth key setup after switching region.** Key requests could stay on the region the app
+  started with after you changed region or imported a config. They now always go to your current
+  region. On Latin America accounts, an existing owner key is now found instead of the app trying to
+  create a duplicate. Thanks @danielnzlz01. (#89)
+- **Departure schedules work again.** You can now set Once or Cycle (weekly) departures, delete a
+  schedule properly, and use Summer/Winter/Custom presets. Seat heating, seat ventilation and the
+  heated wheel appear only if your car supports them. Thanks @wysie. (#104, #43)
+
+### Changed
+- **Waze police alerts use less data.** Polling now adapts to your speed and pauses while the car is
+  parked. It polls sooner when you speed up, and never more often than your setting. Thanks
+  @DonnySus. (#100)
+
+### Security
+- **Safer "Send to car" links.** Shared links are only expanded when they are Google Maps links over
+  https, every redirect is checked, and the app connects only to public addresses. Other map links
+  still work if the coordinates are in the shared text. Thanks @adamreisnz. (#58)
+- **Tokens no longer leak into logs when a log line is cut short.** Thanks @adamreisnz. (#60)
+
 ## [0.3.2] - 2026-12-14
 
 ### Fixed

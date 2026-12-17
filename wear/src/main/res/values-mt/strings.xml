@@ -22,8 +22,9 @@
     <string name="wear_unlocked">Mhux imsakkar</string>
     <string name="wear_tap_to_unlock">Agħfas biex tiftaħ</string>
     <string name="wear_tap_to_lock">Agħfas biex issakkar</string>
-    <string name="wear_lock_on_approach">Sakkar bil-prossimità attiv</string>
-    <string name="wear_use_phone">Is-sakkar bil-prossimità mixgħul fuq it-telefon tiegħek. Uża t-telefon.</string>
+    <string name="wear_prox_via_phone">Ftuħ bil-prossimità attiv</string>
+    <string name="wear_lock">Issakkar</string>
+    <string name="wear_unlock">Iftaħ</string>
     <string name="wear_checking_phone">Qed jiġi ċċekkjat it-telefon…</string>
     <string name="wear_locking">Qed tissakkar…</string>
     <string name="wear_unlocking">Qed tinfetaħ…</string>

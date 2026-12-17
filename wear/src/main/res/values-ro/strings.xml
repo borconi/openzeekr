@@ -22,8 +22,9 @@
     <string name="wear_unlocked">Deblocat</string>
     <string name="wear_tap_to_unlock">Atinge pentru a debloca</string>
     <string name="wear_tap_to_lock">Atinge pentru a bloca</string>
-    <string name="wear_lock_on_approach">Deblocare la apropiere activă</string>
-    <string name="wear_use_phone">Deblocarea la apropiere e activă pe telefon. Folosește telefonul.</string>
+    <string name="wear_prox_via_phone">Deblocare la apropiere activă</string>
+    <string name="wear_lock">Blochează</string>
+    <string name="wear_unlock">Deblochează</string>
     <string name="wear_checking_phone">Se verifică telefonul…</string>
     <string name="wear_locking">Se blochează…</string>
     <string name="wear_unlocking">Se deblochează…</string>

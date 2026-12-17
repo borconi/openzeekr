@@ -8,7 +8,10 @@ import com.openzeekr.app.util.CarNotifier
 import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -42,6 +45,28 @@ class App : Application(), DepsHolder {
         // lifecycle (WiFi connected, head-unit-server mode, bootstrap complete, errors) is visible
         // in the "Copy (encrypted)" log - the :aa module otherwise only writes to logcat.
         AaCertMaintenance.installLogBridge()
+        watchLockStateForWidget()
+    }
+
+    /**
+     * #98: keep the home-screen widget's Lock/Unlock tile on the car's real state. Two sources:
+     * every lock/unlock any part of the app performs (works in the background too, e.g. the watch or the
+     * walk-away lock), and the car's reported lock state from the status poll (the fob, the car's
+     * auto-lock, and the first poll after start).
+     */
+    private fun watchLockStateForWidget() {
+        deps.appScope.launch {
+            com.openzeekr.app.remote.LockEvents.events.collect { e ->
+                com.openzeekr.app.widget.QuickActionWidget.onLockStateChanged(this@App, e.locked)
+            }
+        }
+        deps.appScope.launch {
+            deps.vehicleState.state
+                .map { it?.additionalVehicleStatus?.drivingSafetyStatus?.centralLockingStatus }
+                .filter { it == "1" || it == "0" }
+                .distinctUntilChanged()
+                .collect { com.openzeekr.app.widget.QuickActionWidget.onLockStateChanged(this@App, it == "1") }
+        }
     }
 
     /**

@@ -22,8 +22,9 @@
     <string name="wear_unlocked">Nyitva</string>
     <string name="wear_tap_to_unlock">Koppints a nyitáshoz</string>
     <string name="wear_tap_to_lock">Koppints a záráshoz</string>
-    <string name="wear_lock_on_approach">Közelségi zárás aktív</string>
-    <string name="wear_use_phone">A közelségi zárás be van kapcsolva a telefonodon. Használd a telefont.</string>
+    <string name="wear_prox_via_phone">Közelségi nyitás aktív</string>
+    <string name="wear_lock">Zárás</string>
+    <string name="wear_unlock">Nyitás</string>
     <string name="wear_checking_phone">Telefon ellenőrzése…</string>
     <string name="wear_locking">Zárás…</string>
     <string name="wear_unlocking">Nyitás…</string>

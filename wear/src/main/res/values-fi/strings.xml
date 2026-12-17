@@ -22,8 +22,9 @@
     <string name="wear_unlocked">Avattu</string>
     <string name="wear_tap_to_unlock">Avaa napauttamalla</string>
     <string name="wear_tap_to_lock">Lukitse napauttamalla</string>
-    <string name="wear_lock_on_approach">Läheisyyslukitus käytössä</string>
-    <string name="wear_use_phone">Läheisyyslukitus on käytössä puhelimessasi. Käytä puhelinta.</string>
+    <string name="wear_prox_via_phone">Läheisyysavaus käytössä</string>
+    <string name="wear_lock">Lukitse</string>
+    <string name="wear_unlock">Avaa lukitus</string>
     <string name="wear_checking_phone">Tarkistetaan puhelinta…</string>
     <string name="wear_locking">Lukitaan…</string>
     <string name="wear_unlocking">Avataan…</string>

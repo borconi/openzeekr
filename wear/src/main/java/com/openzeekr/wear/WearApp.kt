@@ -25,6 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.EvStation
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
@@ -109,8 +111,9 @@ object WearKeyState {
  * Top to bottom: the user's own car as the phone renders it, the charge, the lock, climate, charging, locate.
  * The state of charge is also the arc around the edge of the screen.
  *
- * What it does is unchanged from the previous design: lock / unlock run over the watch's own BLE key (with
- * the hand-over dance with the phone), everything else is relayed to the phone.
+ * Lock / unlock run over the watch's own BLE key (with the hand-over dance with the phone), except while the
+ * phone holds the car's link with Proximity unlock on: then the phone runs them (#101). Everything else is
+ * relayed to the phone.
  */
 @Composable
 fun WearApp() {
@@ -134,11 +137,18 @@ fun WearApp() {
     var tempC by remember { mutableStateOf(22) }
     // Optimistic lock state: the watch locks/unlocks over BLE, which the cloud snapshot won't
     // reflect for up to ~20 s, so we show the action's result immediately and clear it once a
-    // snapshot confirms (or keep it if the cloud never catches up — the watch's action is truth).
+    // snapshot confirms, or after WearLockLogic.OVERRIDE_TTL_MS so a later walk-away lock shows (#101).
     var lockOverride by remember { mutableStateOf<Boolean?>(null) }
-    val lockedState = lockOverride ?: (snap?.locked == true)
-    LaunchedEffect(snap?.locked) {
-        if (lockOverride != null && snap?.locked == lockOverride) lockOverride = null
+    var lockOverrideAt by remember { mutableStateOf(0L) }
+    // Ticks with the poll loop below, so the override and a stale snapshot age out on screen.
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    // #101: a snapshot whose car data is old (the phone couldn't refresh it) shows the lock as unknown and
+    // offers both Lock and Unlock, instead of a toggle that only offers the opposite of a stale state.
+    val lockShown = WearLockLogic.shown(snap?.locked, snap?.updatedAt ?: 0L, lockOverride, lockOverrideAt, nowMs)
+    LaunchedEffect(snap) {
+        if (WearLockLogic.overrideConfirmed(lockOverride, snap?.locked, snap?.updatedAt ?: 0L, System.currentTimeMillis())) {
+            lockOverride = null
+        }
     }
 
     // FOREGROUND-ONLY comms. Both effects are gated on repeatOnLifecycle(RESUMED): a Compose
@@ -159,11 +169,14 @@ fun WearApp() {
     }
 
     // While the app is on screen, keep asking the phone what it's doing so the UI reflects it
-    // (controls stand down while the phone's Lock-on-approach is on). Stops dead when backgrounded.
+    // (lock / unlock go through the phone while it holds the car link with Proximity unlock on).
+    // The first round runs the moment the app comes to the front, so the lock state is fresh on open.
+    // Stops dead when backgrounded.
     LaunchedEffect(provisioned, lifecycleOwner) {
         if (!provisioned) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
+                nowMs = System.currentTimeMillis()
                 if (!busy) {
                     phoneStatus = PhoneLink.queryStatus(context)
                     PhoneLink.querySnapshot(context) // updates PhoneLink.snapshot → charge readout + greying
@@ -199,14 +212,16 @@ fun WearApp() {
         }
     }
 
-    // The rule the user wants: if the phone is REACHABLE and has Lock-on-approach enabled, the
-    // watch stands down entirely (regardless of whether the phone is currently at the car) —
-    // approaching would let the phone grab the car and a watch handover would only fight it.
-    // Stand down ONLY when the phone has proximity enabled AND is actually holding the car's BLE link.
-    // `present` just means the phone is reachable over the Wear Data Layer - not that it's at the car -
-    // so proximity-armed-but-not-connected must still leave the watch usable (via the BLE handover).
-    // (Reported by Jan Compen, Galaxy Watch Ultra.)
-    val standDown = phoneStatus?.let { it.present && it.proximityEnabled && it.connected } == true
+    // While the phone has Proximity unlock on AND actually holds the car's BLE link, the watch must not
+    // start its own BLE handover (approaching would let the phone grab the car right back, and a handover
+    // would only fight it). `present` just means the phone is reachable over the Wear Data Layer - not
+    // that it's at the car - so proximity-armed-but-not-connected still uses the handover (Jan Compen,
+    // Galaxy Watch Ultra). #101: standing down no longer means refusing the tap - the watch relays
+    // lock / unlock to the phone, which sends it over the link it holds. That matters at home, where a
+    // safe zone deliberately stops the phone from unlocking on approach.
+    val viaPhone = phoneStatus?.let {
+        WearLockLogic.route(it.present, it.connected, it.proximityEnabled) == WearLockLogic.Route.RELAY_TO_PHONE
+    } == true
 
     fun act(lockIt: Boolean) {
         if (busy) return
@@ -215,23 +230,26 @@ fun WearApp() {
         scope.launch {
             val working = context.getString(if (lockIt) R.string.wear_locking else R.string.wear_unlocking)
             val status = PhoneLink.queryStatus(context)
-            val ok: Boolean? = when {
-                // Phone reachable + Lock-on-approach on AND actually holding the car link: leave it to
-                // the phone. If proximity is armed but the phone is NOT connected, fall through to the
-                // handover branch so the watch can still act. (Jan Compen's fix.)
-                status.present && status.proximityEnabled && status.connected -> {
-                    phoneStatus = status
-                    message = null
-                    null
+            phoneStatus = status
+            val ok: Boolean? = when (WearLockLogic.route(status.present, status.connected, status.proximityEnabled)) {
+                // Phone holds the car link with Proximity unlock on: no BLE of our own, the phone runs it.
+                WearLockLogic.Route.RELAY_TO_PHONE -> {
+                    message = working
+                    val err = PhoneLink.relayLock(context, lockIt)
+                    if (err != null) {
+                        val label = context.getString(if (lockIt) R.string.wear_lock else R.string.wear_unlock)
+                        message = context.getString(R.string.wear_msg_fail, label, err)
+                        null // message already says why
+                    } else true
                 }
                 // Phone absent — nothing else can hold the link, connect directly.
-                !status.present -> {
+                WearLockLogic.Route.DIRECT -> {
                     message = working
                     runCatching { connectAndRun(ble, lock, lockIt) }.getOrDefault(false)
                 }
                 // Phone present without proximity: it might grab the car mid-action, so have it
                 // stand down first, act, then hand the link back.
-                else -> {
+                WearLockLogic.Route.HANDOVER -> {
                     message = context.getString(R.string.wear_freeing)
                     if (!PhoneLink.pauseAndAwait(context)) {
                         message = context.getString(R.string.wear_no_handover)
@@ -250,7 +268,11 @@ fun WearApp() {
                     ok -> context.getString(R.string.wear_msg_ok, context.getString(if (lockIt) R.string.wear_locked else R.string.wear_unlocked))
                     else -> context.getString(R.string.wear_failed)
                 }
-                if (ok) lockOverride = lockIt // reflect the switch immediately; snapshot confirms later
+                if (ok) { // reflect the switch immediately; snapshot confirms later
+                    lockOverride = lockIt
+                    lockOverrideAt = System.currentTimeMillis()
+                    nowMs = lockOverrideAt
+                }
             }
             busy = false
         }
@@ -285,18 +307,32 @@ fun WearApp() {
 
                         item {
                             Text(
-                                message ?: if (standDown) stringResource(R.string.wear_lock_on_approach) else statusLabel(bleState),
+                                message ?: if (viaPhone) stringResource(R.string.wear_prox_via_phone) else statusLabel(bleState),
                                 textAlign = TextAlign.Center, fontSize = 12.sp, color = Oz.muted,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
 
-                        // Lock / unlock: follows the car's lock state. The watch's own BLE key — never
-                        // gated on cloud reachability.
-                        if (standDown) {
-                            item { OzNote(stringResource(R.string.wear_use_phone)) }
-                        } else {
-                            item { LockPill(locked = lockedState, busy = busy) { act(lockIt = !lockedState) } }
+                        // Lock / unlock: follows the car's lock state. The watch's own BLE key, or the phone's
+                        // link while it holds it — never gated on cloud reachability. When the lock state is
+                        // unknown or too old to trust, both actions are offered (#101).
+                        when (lockShown) {
+                            WearLockLogic.Shown.LOCKED, WearLockLogic.Shown.UNLOCKED -> {
+                                val locked = lockShown == WearLockLogic.Shown.LOCKED
+                                item { LockPill(locked = locked, busy = busy) { act(lockIt = !locked) } }
+                            }
+                            WearLockLogic.Shown.UNKNOWN -> {
+                                item {
+                                    OzButton(stringResource(R.string.wear_unlock), Icons.Filled.LockOpen, OzButtonStyle.Primary, enabled = !busy) {
+                                        act(lockIt = false)
+                                    }
+                                }
+                                item {
+                                    OzButton(stringResource(R.string.wear_lock), Icons.Filled.Lock, OzButtonStyle.Tonal, enabled = !busy) {
+                                        act(lockIt = true)
+                                    }
+                                }
+                            }
                         }
 
                         item {

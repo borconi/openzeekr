@@ -68,13 +68,24 @@ object PhoneLink {
     /** Relay a cloud control to the phone. [arg] carries an extra value (e.g. the climate target
      *  temperature). Returns null on success, or a short error string (incl. "no phone" when
      *  nothing is paired — cloud controls need the phone). */
-    suspend fun control(ctx: Context, c: WearControl, arg: String? = null): String? {
+    suspend fun control(ctx: Context, c: WearControl, arg: String? = null): String? =
+        sendControl(ctx, if (arg != null) "${c.name}|$arg" else c.name, CONTROL_TIMEOUT_MS)
+
+    /**
+     * Ask the phone to lock / unlock the car (#101). Used only while the phone holds the car's BLE link,
+     * where the watch must not take the link over itself. The phone sends it over that link, with the
+     * cloud as its fallback, exactly as its own lock button does. Same result convention as [control].
+     * An older phone app that doesn't know the command answers "err|unavailable".
+     */
+    suspend fun relayLock(ctx: Context, lockIt: Boolean): String? =
+        sendControl(ctx, if (lockIt) RELAY_LOCK else RELAY_UNLOCK, LOCK_RELAY_TIMEOUT_MS)
+
+    private suspend fun sendControl(ctx: Context, payload: String, timeoutMs: Long): String? {
         val node = phoneNodeId(ctx) ?: return ctx.getString(R.string.wear_err_no_phone)
         val d = CompletableDeferred<String>()
         controlWaiter = d
-        val payload = if (arg != null) "${c.name}|$arg" else c.name
         sendTo(ctx, node, WearKeyProtocol.PATH_CONTROL, payload.toByteArray(Charsets.UTF_8))
-        val ack = withTimeoutOrNull(CONTROL_TIMEOUT_MS) { d.await() }.also { controlWaiter = null }
+        val ack = withTimeoutOrNull(timeoutMs) { d.await() }.also { controlWaiter = null }
             ?: return ctx.getString(R.string.wear_err_no_response)
         // ack = "<CONTROL>|ok" or "<CONTROL>|err|<reason>"
         val parts = ack.split("|")
@@ -130,4 +141,11 @@ object PhoneLink {
     private const val STATUS_TIMEOUT_MS = 3_000L
     private const val PAUSE_TIMEOUT_MS = 6_000L
     private const val CONTROL_TIMEOUT_MS = 12_000L
+    /** The phone tries BLE first (~1.5 s), then the cloud, whose HTTP call can take far longer. */
+    private const val LOCK_RELAY_TIMEOUT_MS = 30_000L
+
+    // Lock / unlock relay names on PATH_CONTROL. They are not in WearControl (shared module), so they are
+    // plain strings here and MUST match the phone's PhoneKeySyncService (WEAR_RELAY_LOCK / _UNLOCK).
+    private const val RELAY_LOCK = "LOCK"
+    private const val RELAY_UNLOCK = "UNLOCK"
 }

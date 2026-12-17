@@ -64,8 +64,10 @@ class VehicleControl(
             val r = runCatching { ble.session.control(b!!, BLE_ACK_TIMEOUT_MS) }
                 .getOrDefault(ControlResult.WRITE_FAILED)
             Logx.d("ctl", "${cmd.name}: BLE control 0x%02x -> $r".format(b))
-            if (r == ControlResult.CONFIRMED)
+            if (r == ControlResult.CONFIRMED) {
+                reportLock(cmd, "key")
                 return CallResult.Ok(RemoteControlResponse(serviceId = cmd.serviceId, status = "ok (key)"))
+            }
             Logx.d("ctl", "${cmd.name}: BLE $r — falling back to cloud")
         }
 
@@ -87,13 +89,22 @@ class VehicleControl(
                 val r = runCatching { ble.session.control(b!!, BLE_ACK_TIMEOUT_MS) }
                     .getOrDefault(ControlResult.WRITE_FAILED)
                 Logx.d("ctl", "${cmd.name}: on-demand BLE 0x%02x -> $r".format(b))
-                if (r == ControlResult.CONFIRMED)
+                if (r == ControlResult.CONFIRMED) {
+                    reportLock(cmd, "key, offline")
                     return CallResult.Ok(RemoteControlResponse(serviceId = cmd.serviceId, status = "ok (key, offline)"))
+                }
             } else {
                 Logx.d("ctl", "${cmd.name}: on-demand BLE connect timed out - no car in range")
             }
         }
         return cloudResult
+    }
+
+    /** #96/#98: a BLE-confirmed lock/unlock sent straight on the session (not via DkLockController). */
+    private fun reportLock(cmd: Command, how: String) = when (cmd) {
+        Command.LOCK -> LockEvents.report(true, "$how lock")
+        Command.UNLOCK -> LockEvents.report(false, "$how unlock")
+        else -> {}
     }
 
     companion object {

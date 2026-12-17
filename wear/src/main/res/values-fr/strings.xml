@@ -22,8 +22,9 @@
     <string name="wear_unlocked">Déverrouillé</string>
     <string name="wear_tap_to_unlock">Touchez pour déverrouiller</string>
     <string name="wear_tap_to_lock">Touchez pour verrouiller</string>
-    <string name="wear_lock_on_approach">Verrouillage par proximité actif</string>
-    <string name="wear_use_phone">Le verrouillage par proximité est actif sur votre téléphone. Utilisez le téléphone.</string>
+    <string name="wear_prox_via_phone">Déverrouillage par proximité actif</string>
+    <string name="wear_lock">Verrouiller</string>
+    <string name="wear_unlock">Déverrouiller</string>
     <string name="wear_checking_phone">Vérification du téléphone…</string>
     <string name="wear_locking">Verrouillage…</string>
     <string name="wear_unlocking">Déverrouillage…</string>

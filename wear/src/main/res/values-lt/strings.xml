@@ -22,8 +22,9 @@
     <string name="wear_unlocked">Atrakinta</string>
     <string name="wear_tap_to_unlock">Atrakinkite palietę</string>
     <string name="wear_tap_to_lock">Užrakinkite palietę</string>
-    <string name="wear_lock_on_approach">Užrakinimas pagal artumą aktyvus</string>
-    <string name="wear_use_phone">Užrakinimas pagal artumą įjungtas jūsų telefone. Naudokite telefoną.</string>
+    <string name="wear_prox_via_phone">Atrakinimas pagal artumą aktyvus</string>
+    <string name="wear_lock">Užrakinti</string>
+    <string name="wear_unlock">Atrakinti</string>
     <string name="wear_checking_phone">Tikrinamas telefonas…</string>
     <string name="wear_locking">Užrakinama…</string>
     <string name="wear_unlocking">Atrakinama…</string>

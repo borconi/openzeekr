@@ -22,8 +22,9 @@
     <string name="wear_unlocked">Destrancado</string>
     <string name="wear_tap_to_unlock">Toque para destrancar</string>
     <string name="wear_tap_to_lock">Toque para trancar</string>
-    <string name="wear_lock_on_approach">Desbloqueio por aproximação ativo</string>
-    <string name="wear_use_phone">O desbloqueio por aproximação está ativo no telemóvel. Use o telemóvel.</string>
+    <string name="wear_prox_via_phone">Desbloqueio por aproximação ativo</string>
+    <string name="wear_lock">Trancar</string>
+    <string name="wear_unlock">Destrancar</string>
     <string name="wear_checking_phone">A verificar o telemóvel…</string>
     <string name="wear_locking">A trancar…</string>
     <string name="wear_unlocking">A destrancar…</string>

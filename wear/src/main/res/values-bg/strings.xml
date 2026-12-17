@@ -22,8 +22,9 @@
     <string name="wear_unlocked">Отключен</string>
     <string name="wear_tap_to_unlock">Докоснете за отключване</string>
     <string name="wear_tap_to_lock">Докоснете за заключване</string>
-    <string name="wear_lock_on_approach">Активно отключване при приближаване</string>
-    <string name="wear_use_phone">Отключването при приближаване е включено на телефона. Използвайте телефона.</string>
+    <string name="wear_prox_via_phone">Активно отключване при приближаване</string>
+    <string name="wear_lock">Заключи</string>
+    <string name="wear_unlock">Отключи</string>
     <string name="wear_checking_phone">Проверка на телефона…</string>
     <string name="wear_locking">Заключване…</string>
     <string name="wear_unlocking">Отключване…</string>

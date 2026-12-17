@@ -22,8 +22,9 @@
     <string name="wear_unlocked">Entriegelt</string>
     <string name="wear_tap_to_unlock">Zum Entriegeln tippen</string>
     <string name="wear_tap_to_lock">Zum Verriegeln tippen</string>
-    <string name="wear_lock_on_approach">Annäherungs-Entriegelung aktiv</string>
-    <string name="wear_use_phone">Annäherungs-Entriegelung läuft über dein Telefon. Nutze das Telefon.</string>
+    <string name="wear_prox_via_phone">Annäherungs-Entriegelung aktiv</string>
+    <string name="wear_lock">Verriegeln</string>
+    <string name="wear_unlock">Entriegeln</string>
     <string name="wear_checking_phone">Prüfe Telefon…</string>
     <string name="wear_locking">Wird verriegelt…</string>
     <string name="wear_unlocking">Wird entriegelt…</string>

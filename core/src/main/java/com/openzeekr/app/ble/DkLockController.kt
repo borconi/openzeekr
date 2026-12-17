@@ -22,9 +22,11 @@ class DkLockController(
 
     /** VehicleCtrlCmd.UNLOCK over DK (confirmed, with one self-healing retry). */
     suspend fun unlock(): Boolean = actuate(DkOpcodes.CTRL_UNLOCK, "UNLOCK")
+        .also { if (it) com.openzeekr.app.remote.LockEvents.report(false, "key unlock") }
 
     /** VehicleCtrlCmd.LOCK over DK (confirmed, with one self-healing retry). */
     suspend fun lock(): Boolean = actuate(DkOpcodes.CTRL_LOCK, "LOCK")
+        .also { if (it) com.openzeekr.app.remote.LockEvents.report(true, "key lock") }
 
     /**
      * Send a 0x0110 control and WAIT for the car's confirmation (0x0111/0x0112), so a stale session

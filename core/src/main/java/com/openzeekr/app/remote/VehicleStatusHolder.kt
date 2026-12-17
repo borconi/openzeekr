@@ -84,6 +84,8 @@ class VehicleStatusHolder(
             if (prevLock != null && lock != prevLock) {
                 val word = if (lock == "1") "LOCKED" else "UNLOCKED"
                 com.openzeekr.app.util.Logx.d("lock", "central lock -> $word (was ${if (prevLock == "1") "locked" else "unlocked"})")
+                // #96/#98: catches the fob and the car's own auto-lock (no app command involved).
+                if (lock == "1" || lock == "0") LockEvents.report(lock == "1", "car status")
             }
             prevLock = lock
         }

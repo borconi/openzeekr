@@ -171,6 +171,19 @@ class Deps(context: Context) {
         // #42/#114: suppress approach-unlock / walk-away-lock while the car is parked in a safe zone.
         isInExclusionZone = { exclusionZoneCheck() },
     )
+    init {
+        // #96: arm Sentry on EVERY lock, whatever locked the car (widget, watch, lock-screen panel, app,
+        // walk-away, or the fob / car auto-lock seen by the status poll). The armer no-ops when the feature
+        // is off, claims each lock once, and waits for the car to report locked before arming. Each event
+        // gets its own coroutine so a ~30 s readback never delays the next event (e.g. a quick unlock).
+        appScope.launch {
+            com.openzeekr.app.remote.LockEvents.events.collect { e ->
+                if (e.locked) launch { sentryAutoArm.armIfLockedOutsideZones(e.source) }
+                else sentryAutoArm.onUnlocked()
+            }
+        }
+    }
+
     // #114: last safe-zone decision + when it was made (elapsedRealtime). The proximity loop asks on every
     // tick; reusing a recent answer keeps the on-demand phone fix below from running more than ~twice a minute.
     @Volatile private var zoneCache: Triple<Long, Int, Boolean>? = null

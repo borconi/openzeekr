@@ -22,8 +22,9 @@
     <string name="wear_unlocked">Avatud</string>
     <string name="wear_tap_to_unlock">Puuduta avamiseks</string>
     <string name="wear_tap_to_lock">Puuduta lukustamiseks</string>
-    <string name="wear_lock_on_approach">Lähenemisel avamine aktiivne</string>
-    <string name="wear_use_phone">Lähenemisel avamine on sinu telefonis sees. Kasuta telefoni.</string>
+    <string name="wear_prox_via_phone">Lähenemisel avamine aktiivne</string>
+    <string name="wear_lock">Lukusta</string>
+    <string name="wear_unlock">Ava lukk</string>
     <string name="wear_checking_phone">Kontrollin telefoni…</string>
     <string name="wear_locking">Lukustan…</string>
     <string name="wear_unlocking">Avan lukku…</string>

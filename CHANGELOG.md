@@ -19,6 +19,21 @@ clean-room app and is not affiliated with Zeekr.
   the next attempt starts clean. Calibration also retries properly now instead of showing an old error.
   Error messages now say which step of the key handshake failed, which helps us diagnose. Zeekr X
   owners, please send a new log on #3. (#3)
+- **Auto-Sentry now arms whenever the car locks.** It used to arm only after a walk-away lock or the
+  Lock button in the app, and even then it often failed: it asked for Sentry the moment the lock was
+  sent, before the car reported itself locked, and the car refused. Now any lock counts: the widget,
+  the watch, the lock-screen panel, the app, a walk-away lock, or the key fob and the car's own
+  auto-lock while the app is open. It waits until the car reports locked, then arms once.
+  Safe zones for Sentry still apply. (#96)
+- **The home-screen widget shows the car's real lock state.** The Lock/Unlock tile used to remember
+  only your last tap on the widget. It now updates whenever the car is locked or unlocked, however
+  that happened. (#98)
+- **Watch: lock and unlock work while your phone holds the car's Bluetooth key.** When the phone was
+  connected to the car with Proximity unlock on (for example at home, where a safe zone pauses
+  approach unlock), the watch refused to lock or unlock. It now passes the tap to the phone, which
+  carries it out. The watch also no longer shows an hours-old lock state: when the state is out of
+  date it says so and offers both Lock and Unlock. The message now says "Proximity unlock" instead of
+  "Lock-on-approach". (#101)
 
 ## [0.3.2] - 2026-12-14
 

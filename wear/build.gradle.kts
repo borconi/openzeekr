@@ -101,4 +101,7 @@ dependencies {
 
     // Wear Data Layer — receives the cloned DK key from the phone.
     implementation("com.google.android.gms:play-services-wearable:18.2.0")
+
+    // Plain JVM tests for the watch's pure logic (WearLockLogic). Same JUnit as :core.
+    testImplementation("junit:junit:4.13.2")
 }

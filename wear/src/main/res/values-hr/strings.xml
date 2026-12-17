@@ -22,8 +22,9 @@
     <string name="wear_unlocked">Otključano</string>
     <string name="wear_tap_to_unlock">Dodirnite za otključavanje</string>
     <string name="wear_tap_to_lock">Dodirnite za zaključavanje</string>
-    <string name="wear_lock_on_approach">Zaključavanje po blizini aktivno</string>
-    <string name="wear_use_phone">Zaključavanje po blizini uključeno je na vašem telefonu. Koristite telefon.</string>
+    <string name="wear_prox_via_phone">Otključavanje po blizini aktivno</string>
+    <string name="wear_lock">Zaključaj</string>
+    <string name="wear_unlock">Otključaj</string>
     <string name="wear_checking_phone">Provjera telefona…</string>
     <string name="wear_locking">Zaključavanje…</string>
     <string name="wear_unlocking">Otključavanje…</string>

@@ -22,8 +22,9 @@
     <string name="wear_unlocked">Odomknuté</string>
     <string name="wear_tap_to_unlock">Klepnutím odomknete</string>
     <string name="wear_tap_to_lock">Klepnutím zamknete</string>
-    <string name="wear_lock_on_approach">Odomknutie priblížením aktívne</string>
-    <string name="wear_use_phone">Odomknutie priblížením je zapnuté v telefóne. Použite telefón.</string>
+    <string name="wear_prox_via_phone">Odomknutie priblížením aktívne</string>
+    <string name="wear_lock">Zamknúť</string>
+    <string name="wear_unlock">Odomknúť</string>
     <string name="wear_checking_phone">Kontroluje sa telefón…</string>
     <string name="wear_locking">Zamykanie…</string>
     <string name="wear_unlocking">Odomykanie…</string>

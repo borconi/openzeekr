@@ -22,8 +22,9 @@
     <string name="wear_unlocked">Atslēgts</string>
     <string name="wear_tap_to_unlock">Pieskarieties, lai atslēgtu</string>
     <string name="wear_tap_to_lock">Pieskarieties, lai aizslēgtu</string>
-    <string name="wear_lock_on_approach">Tuvuma aizslēgšana aktīva</string>
-    <string name="wear_use_phone">Tuvuma aizslēgšana ir ieslēgta jūsu tālrunī. Izmantojiet tālruni.</string>
+    <string name="wear_prox_via_phone">Tuvuma atslēgšana aktīva</string>
+    <string name="wear_lock">Aizslēgt</string>
+    <string name="wear_unlock">Atslēgt</string>
     <string name="wear_checking_phone">Pārbauda tālruni…</string>
     <string name="wear_locking">Aizslēdz…</string>
     <string name="wear_unlocking">Atslēdz…</string>

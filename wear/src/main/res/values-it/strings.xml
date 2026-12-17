@@ -22,8 +22,9 @@
     <string name="wear_unlocked">Sbloccato</string>
     <string name="wear_tap_to_unlock">Tocca per sbloccare</string>
     <string name="wear_tap_to_lock">Tocca per bloccare</string>
-    <string name="wear_lock_on_approach">Blocco per prossimità attivo</string>
-    <string name="wear_use_phone">Il blocco per prossimità è attivo sul tuo telefono. Usa il telefono.</string>
+    <string name="wear_prox_via_phone">Sblocco per prossimità attivo</string>
+    <string name="wear_lock">Blocca</string>
+    <string name="wear_unlock">Sblocca</string>
     <string name="wear_checking_phone">Controllo telefono…</string>
     <string name="wear_locking">Blocco…</string>
     <string name="wear_unlocking">Sblocco…</string>

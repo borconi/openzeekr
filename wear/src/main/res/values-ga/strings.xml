@@ -22,8 +22,9 @@
     <string name="wear_unlocked">Díghlasáilte</string>
     <string name="wear_tap_to_unlock">Tapáil chun díghlasáil</string>
     <string name="wear_tap_to_lock">Tapáil chun glasáil</string>
-    <string name="wear_lock_on_approach">Glasáil gaireachta gníomhach</string>
-    <string name="wear_use_phone">Tá glasáil gaireachta ar siúl ar d\'fhón. Úsáid an fón.</string>
+    <string name="wear_prox_via_phone">Díghlasáil gaireachta gníomhach</string>
+    <string name="wear_lock">Glasáil</string>
+    <string name="wear_unlock">Díghlasáil</string>
     <string name="wear_checking_phone">Fón á sheiceáil…</string>
     <string name="wear_locking">Á ghlasáil…</string>
     <string name="wear_unlocking">Á dhíghlasáil…</string>

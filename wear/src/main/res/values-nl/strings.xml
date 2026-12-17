@@ -22,8 +22,9 @@
     <string name="wear_unlocked">Ontgrendeld</string>
     <string name="wear_tap_to_unlock">Tik om te ontgrendelen</string>
     <string name="wear_tap_to_lock">Tik om te vergrendelen</string>
-    <string name="wear_lock_on_approach">Ontgrendelen bij nadering actief</string>
-    <string name="wear_use_phone">Ontgrendelen bij nadering staat aan op je telefoon. Gebruik de telefoon.</string>
+    <string name="wear_prox_via_phone">Ontgrendelen bij nadering actief</string>
+    <string name="wear_lock">Vergrendelen</string>
+    <string name="wear_unlock">Ontgrendelen</string>
     <string name="wear_checking_phone">Telefoon controleren…</string>
     <string name="wear_locking">Vergrendelen…</string>
     <string name="wear_unlocking">Ontgrendelen…</string>

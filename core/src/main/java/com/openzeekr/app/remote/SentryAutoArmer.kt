@@ -39,6 +39,11 @@ class SentryAutoArmer(
     private val store: ConfigStore,
     private val control: RemoteControlRepository,
 ) {
+    /** #96: one arm per lock, however many times the lock is reported (see [LockEvents]). */
+    private val gate = SentryArmGate(clock = { SystemClock.elapsedRealtime() })
+
+    /** The car was unlocked: the next lock may arm again. */
+    fun onUnlocked() = gate.onUnlocked()
 
     /**
      * Called when the car has (just) locked. No-op unless auto-Sentry is enabled; otherwise arms Sentry
@@ -49,6 +54,7 @@ class SentryAutoArmer(
         val cfg = store.current()
         if (!cfg.autoSentryOnLock) return
         if (cfg.vin.isBlank()) { Logx.d("sentry", "auto-arm ($trigger): no VIN - skip"); return }
+        if (!gate.tryClaim()) { Logx.d("sentry", "auto-arm ($trigger): already handled for this lock - skip"); return }
 
         val loc = currentLocation()
         if (loc == null) {
@@ -61,6 +67,17 @@ class SentryAutoArmer(
         if (zone != null) {
             Logx.d("sentry", "auto-arm ($trigger): inside exclusion zone \"${zone.name}\" - NOT arming Sentry")
             return
+        }
+        // #96: SENTINEL_ON is refused while the car still REPORTS unlocked, and that report lags the lock
+        // command by seconds. Wait for the car to say locked first (bounded), instead of firing straight
+        // into "The car must be locked".
+        when (awaitCarReportsLocked(readLocked = ::readCarLocked)) {
+            false -> {
+                Logx.d("sentry", "auto-arm ($trigger): car still reports UNLOCKED after the lock - NOT arming")
+                return
+            }
+            null -> Logx.d("sentry", "auto-arm ($trigger): lock state unreadable - trying anyway")
+            true -> {}
         }
         Logx.d("sentry", "auto-arm ($trigger): outside all ${cfg.sentryExclusionZones.size} exclusion zone(s) - arming Sentry")
         fire(trigger)
@@ -83,6 +100,11 @@ class SentryAutoArmer(
             Location.distanceBetween(lat, lng, z.lat, z.lng, out)
             out[0] <= z.radiusMeters
         }
+
+    private suspend fun readCarLocked(): Boolean? =
+        (control.status() as? CallResult.Ok)?.value
+            ?.additionalVehicleStatus?.drivingSafetyStatus?.centralLockingStatus
+            ?.let { when (it) { "1" -> true; "0" -> false; else -> null } }
 
     private suspend fun fire(trigger: String) {
         when (val r = control.send(Command.SENTINEL_ON)) {

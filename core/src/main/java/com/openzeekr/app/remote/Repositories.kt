@@ -111,6 +111,16 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
     /** Fire a catalog command. Physical-actuation ids (RDU_2/RDL_2/RDO/RDC) route through
      *  the ecarx device-api transport (System B); everything else through /ms-remote-control. */
     suspend fun send(cmd: Command, extraParams: List<ServiceParameter> = emptyList()): CallResult<RemoteControlResponse> =
+        sendUnreported(cmd, extraParams).also { r ->
+            // #96/#98: every accepted cloud lock/unlock (widget, watch, walk-away backstop, app) is reported once.
+            if (r is CallResult.Ok) when (cmd) {
+                Command.LOCK -> LockEvents.report(true, "cloud lock")
+                Command.UNLOCK -> LockEvents.report(false, "cloud unlock")
+                else -> {}
+            }
+        }
+
+    private suspend fun sendUnreported(cmd: Command, extraParams: List<ServiceParameter>): CallResult<RemoteControlResponse> =
         withContext(Dispatchers.IO) {
             guarded {
                 val cfg = store.current()

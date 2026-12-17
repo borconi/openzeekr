@@ -40,8 +40,9 @@
     <string name="wear_unlocked">Unlocked</string>
     <string name="wear_tap_to_unlock">Tap to unlock</string>
     <string name="wear_tap_to_lock">Tap to lock</string>
-    <string name="wear_lock_on_approach">Lock-on-approach active</string>
-    <string name="wear_use_phone">Lock-on-approach is on for your phone. Use the phone.</string>
+    <string name="wear_prox_via_phone">Proximity unlock on · via phone</string>
+    <string name="wear_lock">Lock</string>
+    <string name="wear_unlock">Unlock</string>
     <string name="wear_checking_phone">Checking phone…</string>
     <string name="wear_locking">Locking…</string>
     <string name="wear_unlocking">Unlocking…</string>

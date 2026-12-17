@@ -22,8 +22,9 @@
     <string name="wear_unlocked">Ξεκλείδωτο</string>
     <string name="wear_tap_to_unlock">Πατήστε για ξεκλείδωμα</string>
     <string name="wear_tap_to_lock">Πατήστε για κλείδωμα</string>
-    <string name="wear_lock_on_approach">Ξεκλείδωμα κατά την προσέγγιση ενεργό</string>
-    <string name="wear_use_phone">Το ξεκλείδωμα κατά την προσέγγιση είναι ενεργό στο τηλέφωνό σας. Χρησιμοποιήστε το τηλέφωνο.</string>
+    <string name="wear_prox_via_phone">Ξεκλείδωμα κατά την προσέγγιση ενεργό</string>
+    <string name="wear_lock">Κλείδωμα</string>
+    <string name="wear_unlock">Ξεκλείδωμα</string>
     <string name="wear_checking_phone">Έλεγχος τηλεφώνου…</string>
     <string name="wear_locking">Κλείδωμα…</string>
     <string name="wear_unlocking">Ξεκλείδωμα…</string>

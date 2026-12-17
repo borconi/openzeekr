@@ -101,6 +101,23 @@ class QuickActionWidget : GlanceAppWidget() {
             runCatching { QuickActionWidget().updateAll(context) }
         }
 
+        /**
+         * #98: the car's lock state changed (any source: widget, app, watch, lock-screen panel, walk-away,
+         * approach unlock, or the car's own reported state). Store it on every placed widget and redraw, so
+         * the Lock/Unlock tile shows the real state instead of the widget's own last tap.
+         */
+        suspend fun onLockStateChanged(context: Context, locked: Boolean) {
+            runCatching {
+                val ids = androidx.glance.appwidget.GlanceAppWidgetManager(context).getGlanceIds(QuickActionWidget::class.java)
+                for (id in ids) {
+                    updateAppWidgetState(context, PreferencesGlanceStateDefinition, id) { prefs ->
+                        prefs.toMutablePreferences().apply { this[LockedKey] = locked }
+                    }
+                }
+                QuickActionWidget().updateAll(context)
+            }.onFailure { Logx.w("widget", "lock-state refresh failed: ${it.message}") }
+        }
+
         // Layout thresholds against the ACTUAL widget size. A 4-wide cell is ~250dp (2-wide ~120dp),
         // so >=190dp counts as "wide"; a 2-row cell is ~110dp+ (1 row ~60-70dp), so >=90dp is "tall".
         // >=275dp is a ~5-wide cell: enough to lay ALL five actions in a single row (so a 5x1 never
@@ -118,8 +135,9 @@ private val LabelKey = ActionParameters.Key<String>("oz_widget_label")
 /** Preferences key for the status line (per widget instance). */
 internal val StatusKey = stringPreferencesKey("oz_widget_status")
 
-/** Last widget-driven lock state, so the Lock/Unlock toggle flips right after a tap (the car's own
- *  status poll lags). Set only on a successful LOCK/UNLOCK from the widget. */
+/** Last known lock state, so the Lock/Unlock toggle flips right after a tap (the car's own status poll
+ *  lags). Set on a successful LOCK/UNLOCK from the widget and, since 0.3.3 (#98), on every lock-state
+ *  change from any source ([QuickActionWidget.onLockStateChanged]). */
 internal val LockedKey = booleanPreferencesKey("oz_widget_locked")
 
 /** Last widget-driven Sentry state, so the Sentry toggle flips right after a tap (no reliable live

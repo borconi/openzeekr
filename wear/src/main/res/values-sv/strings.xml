@@ -22,8 +22,9 @@
     <string name="wear_unlocked">Upplåst</string>
     <string name="wear_tap_to_unlock">Tryck för att låsa upp</string>
     <string name="wear_tap_to_lock">Tryck för att låsa</string>
-    <string name="wear_lock_on_approach">Närhetsupplåsning aktiv</string>
-    <string name="wear_use_phone">Närhetsupplåsning är på för telefonen. Använd telefonen.</string>
+    <string name="wear_prox_via_phone">Närhetsupplåsning aktiv</string>
+    <string name="wear_lock">Lås</string>
+    <string name="wear_unlock">Lås upp</string>
     <string name="wear_checking_phone">Kontrollerar telefonen…</string>
     <string name="wear_locking">Låser…</string>
     <string name="wear_unlocking">Låser upp…</string>

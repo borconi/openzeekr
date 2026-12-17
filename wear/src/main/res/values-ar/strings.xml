@@ -22,8 +22,9 @@
     <string name="wear_unlocked">مفتوحة القفل</string>
     <string name="wear_tap_to_unlock">اضغط لفتح القفل</string>
     <string name="wear_tap_to_lock">اضغط للقفل</string>
-    <string name="wear_lock_on_approach">فتح القفل عند الاقتراب مُفعّل</string>
-    <string name="wear_use_phone">فتح القفل عند الاقتراب مُفعّل على هاتفك. استخدم الهاتف.</string>
+    <string name="wear_prox_via_phone">فتح القفل عند الاقتراب مُفعّل</string>
+    <string name="wear_lock">قفل</string>
+    <string name="wear_unlock">فتح القفل</string>
     <string name="wear_checking_phone">جارٍ فحص الهاتف…</string>
     <string name="wear_locking">جارٍ القفل…</string>
     <string name="wear_unlocking">جارٍ فتح القفل…</string>

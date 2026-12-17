@@ -22,8 +22,9 @@
     <string name="wear_unlocked">Desbloqueado</string>
     <string name="wear_tap_to_unlock">Toca para desbloquear</string>
     <string name="wear_tap_to_lock">Toca para bloquear</string>
-    <string name="wear_lock_on_approach">Desbloqueo al acercarse activo</string>
-    <string name="wear_use_phone">El desbloqueo al acercarse está activo en tu teléfono. Usa el teléfono.</string>
+    <string name="wear_prox_via_phone">Desbloqueo al acercarse activo</string>
+    <string name="wear_lock">Bloquear</string>
+    <string name="wear_unlock">Desbloquear</string>
     <string name="wear_checking_phone">Revisando teléfono…</string>
     <string name="wear_locking">Bloqueando…</string>
     <string name="wear_unlocking">Desbloqueando…</string>

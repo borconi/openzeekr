@@ -1,5 +1,6 @@
 package com.openzeekr.app.wear
 
+import android.os.SystemClock
 import android.util.Log
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.Wearable
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "OZWearKey"
 
@@ -49,17 +51,31 @@ class PhoneKeySyncService : WearableListenerService() {
         }
     }
 
-    /** Relay a cloud-only control the watch asked for. Runs BLE-first / cloud-fallback via
+    /** Relay a control the watch asked for. Runs BLE-first / cloud-fallback via
      *  Deps.vehicleControl, acks the result, then pushes a fresh snapshot so the watch's
      *  charge/lock readout updates once the car reflects the change.
-     *  Body is "<CONTROL>" or "<CONTROL>|<arg>" (climate carries the target temperature). */
+     *  Body is "<CONTROL>" or "<CONTROL>|<arg>" (climate carries the target temperature).
+     *  "LOCK" / "UNLOCK" ([WEAR_RELAY_LOCK] / [WEAR_RELAY_UNLOCK]) come from a watch that found this phone
+     *  holding the car's link with proximity on (#101): it must not take the link over, so we run it here
+     *  exactly like the phone's own lock button - over the held session, cloud as fallback. */
     private fun runControl(nodeId: String, body: String) {
         val parts = body.split("|")
-        val control = runCatching { WearControl.valueOf(parts[0].trim()) }.getOrNull()
-        val arg = parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+        val name = parts[0].trim()
         val deps = (application as? DepsHolder)?.deps
+        val lockCmd = when (name) {
+            WEAR_RELAY_LOCK -> Command.LOCK
+            WEAR_RELAY_UNLOCK -> Command.UNLOCK
+            else -> null
+        }
+        if (lockCmd != null && deps != null) {
+            Log.i(TAG, "watch relayed $name - sending over the phone's link")
+            dispatch(nodeId, deps, name) { deps.vehicleControl.send(lockCmd, bleConnectFallback = true) }
+            return
+        }
+        val control = runCatching { WearControl.valueOf(name) }.getOrNull()
+        val arg = parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
         if (control == null || deps == null) {
-            send(nodeId, WearKeyProtocol.PATH_CONTROL_ACK, "${parts.getOrNull(0) ?: body}|err|unavailable".toByteArray())
+            send(nodeId, WearKeyProtocol.PATH_CONTROL_ACK, "$name|err|unavailable".toByteArray())
             return
         }
         // Climate ON is sent as ONE explicit ZAF command (AC=true, AC.temp, AC.duration), exactly like
@@ -81,12 +97,22 @@ class PhoneKeySyncService : WearableListenerService() {
             WearControl.CHARGE_PORT_CLOSE -> Command.CHARGE_LID_CLOSE to emptyList<ServiceParameter>()
             WearControl.FLASH_HORN -> Command.FLASH_HORN to emptyList<ServiceParameter>()
         }
+        dispatch(nodeId, deps, control.name) { deps.vehicleControl.send(cmd, extra) }
+    }
+
+    /** Run [call], ack "<name>|ok" or "<name>|err|<reason>" to the watch, then push a fresh snapshot. */
+    private fun dispatch(
+        nodeId: String,
+        deps: com.openzeekr.app.Deps,
+        name: String,
+        call: suspend () -> CallResult<*>,
+    ) {
         deps.appScope.launch {
-            val err = when (val r = deps.vehicleControl.send(cmd, extra)) {
+            val err = when (val r = runCatching { call() }.getOrElse { CallResult.Err(it.message ?: "failed") }) {
                 is CallResult.Ok -> null
-                is CallResult.Err -> r.message ?: "failed"
+                is CallResult.Err -> r.message.ifBlank { "failed" }
             }
-            val ack = if (err == null) "${control.name}|ok" else "${control.name}|err|$err"
+            val ack = if (err == null) "$name|ok" else "$name|err|$err"
             send(nodeId, WearKeyProtocol.PATH_CONTROL_ACK, ack.toByteArray())
             deps.vehicleState.refreshAfterCommand() // nudge the car's status Ts forward
             delay(1_500)
@@ -94,14 +120,30 @@ class PhoneKeySyncService : WearableListenerService() {
         }
     }
 
-    /** Push the current vehicle snapshot. If the phone has no status yet (app not in foreground,
-     *  so the poll loop never ran), fetch once first — otherwise the watch shows a blank battery. */
+    /**
+     * Push the current vehicle snapshot. The phone only polls the cloud while its app is in the
+     * foreground, so the cached status can be hours old when the watch asks (#101: the watch said
+     * "unlocked" an hour after the car locked). Fetch first when it is missing or older than
+     * [SNAPSHOT_MAX_AGE_MS], at most once per [SNAPSHOT_REFRESH_GAP_MS] so a failing cloud isn't
+     * hammered by the watch's 4 s poll. [WearVehicleSnapshot.updatedAt] carries when the car data was
+     * fetched, so the watch can tell a stale lock state from a fresh one.
+     */
     private fun sendSnapshot(nodeId: String) {
         val deps = (application as? DepsHolder)?.deps ?: return
         deps.appScope.launch {
-            if (deps.vehicleState.state.value == null) runCatching { deps.vehicleState.refresh() }
+            if (snapshotNeedsRefresh(deps)) runCatching { deps.vehicleState.refresh() }
             send(nodeId, WearKeyProtocol.PATH_SNAPSHOT, buildSnapshot(deps).encode().toByteArray(Charsets.UTF_8))
         }
+    }
+
+    private fun snapshotNeedsRefresh(deps: com.openzeekr.app.Deps): Boolean {
+        val vs = deps.vehicleState
+        val age = vs.snapshotAgeMs()
+        if (vs.state.value != null && age != null && age <= SNAPSHOT_MAX_AGE_MS) return false
+        val now = SystemClock.elapsedRealtime()
+        val last = lastSnapshotRefreshAt.get()
+        if (last != 0L && now - last in 0 until SNAPSHOT_REFRESH_GAP_MS) return false
+        return lastSnapshotRefreshAt.compareAndSet(last, now)
     }
 
     /** Send the picture of the user's car (see [WearCarPicture]). Stays silent when there is none to send:
@@ -134,7 +176,9 @@ class PhoneKeySyncService : WearableListenerService() {
             chargeKw = ev?.chargePowerW?.let { it / 1000.0 },
             acOn = bean?.additionalVehicleStatus?.climateStatus?.acOn ?: false,
             insideTempC = bean?.additionalVehicleStatus?.climateStatus?.interiorTemp?.toDoubleOrNull(),
-            updatedAt = System.currentTimeMillis(),
+            // #101: when the car data was FETCHED (wall clock), not when this message was built, so the watch
+            // can see its age. 0 = never fetched.
+            updatedAt = deps.vehicleState.snapshotAgeMs()?.let { System.currentTimeMillis() - it } ?: 0L,
             chargeLimit = cfg.chargeLimitPct,
             minutesToFull = ev?.timeToFullyCharged?.takeIf { it > 0 && ev.chargingActive },
             distanceUnit = cfg.distanceUnit,
@@ -192,5 +236,19 @@ class PhoneKeySyncService : WearableListenerService() {
 
     private companion object {
         const val CAR_SLOT_SETTLE_MS = 1000L
+
+        /** Lock / unlock relay names on PATH_CONTROL (#101). Not in [WearControl], which lives in the shared
+         *  module; they MUST match the watch's PhoneLink (RELAY_LOCK / RELAY_UNLOCK). */
+        const val WEAR_RELAY_LOCK = "LOCK"
+        const val WEAR_RELAY_UNLOCK = "UNLOCK"
+
+        /** A cached car status older than this is fetched again before it goes to the watch (#101). */
+        const val SNAPSHOT_MAX_AGE_MS = 30_000L
+        /** At most one such fetch per this gap, whatever the watch's poll rate or the cloud's health. */
+        const val SNAPSHOT_REFRESH_GAP_MS = 20_000L
+
+        /** elapsedRealtime of the last watch-triggered status fetch. Static: the service is re-created per
+         *  message burst, the throttle must outlive it. */
+        val lastSnapshotRefreshAt = AtomicLong(0L)
     }
 }

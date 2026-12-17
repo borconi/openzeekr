@@ -168,59 +168,63 @@ class Deps(context: Context) {
                 com.openzeekr.app.util.CarNotifier.LOCK_ALERT_ID, ongoing,
             )
         },
-        // #42 (0.2.7 OFFLINE-FIRST): suppress approach-unlock / walk-away-lock inside the user's proximity
-        // exclusion zones (e.g. "Home"). This MUST work with zero connectivity (server down, concrete
-        // garage), so the PHONE's own location is the primary source: it is right next to the car the
-        // moment you walk away, and needs no cloud. The car's cloud position is only a fallback (it is null
-        // exactly when the car is offline/asleep - which is when the lock must still run), and we fail
-        // TOWARD acting (return false) with a clear `prox` log only when NEITHER position is known.
-        isInExclusionZone = {
-            // ONLY the dedicated proximity exclusion zones gate approach-unlock / walk-away-lock. The
-            // Sentry trusted areas are a SEPARATE list and must NEVER interfere with proximity: folding
-            // them in meant a Sentry "Home" area silently suppressed the digital key (testers reported
-            // "proximity doesn't work" with no proximity zone set). The two lists stay fully independent.
-            val cfg = config.current()
-            val zones = cfg.proximityExclusionZones
-            if (zones.isEmpty()) {
-                false
-            } else {
-                // #42: the zone describes where the CAR is parked, so the car's own position is the
-                // authoritative source - its GPS fix at park time is stable and accurate. The phone's
-                // indoor fix drifts, and OEM battery management (Samsung/Xiaomi) can freeze lastLocation
-                // on a stale PRE-arrival position that reads as "not home", which then locks the car
-                // inside a trusted zone (the exact bug testers hit). So trust a non-zero, posCanBeTrusted
-                // CAR fix FIRST. Only when the car can't be placed (offline / never polled) do we fall
-                // back to the phone - and then only a FRESH phone fix; a stale one must not decide.
-                val pos = vehicleState.state.value?.basicVehicleStatus?.position
-                val carLat = pos?.latitude
-                val carLng = pos?.longitude
-                val carTrusted = pos?.posCanBeTrusted != false   // null = assume trusted
-                if (carLat != null && carLng != null && carTrusted && (carLat != 0.0 || carLng != 0.0)) {
-                    sentryAutoArm.isPointInAnyZone(carLat, carLng, zones)
-                } else when (sentryAutoArm.phoneZoneStateFast(zones, maxAgeMs = EXCLUSION_PHONE_FIX_MAX_AGE_MS)) {
-                    true -> true
-                    false -> false
-                    // Neither a trusted car fix nor a FRESH phone fix: do NOT silently fail-open. Proceed
-                    // with the lock/unlock (return false) but say why, so a tester's log shows it.
-                    null -> {
-                        com.openzeekr.app.util.Logx.d(
-                            "prox",
-                            "exclusion-zone check: no trusted car position AND no fresh phone fix " +
-                                "- proceeding with the proximity action (fail toward acting)",
-                        )
-                        false
-                    }
-                }
-            }
-        },
+        // #42/#114: suppress approach-unlock / walk-away-lock while the car is parked in a safe zone.
+        isInExclusionZone = { exclusionZoneCheck() },
     )
+    // #114: last safe-zone decision + when it was made (elapsedRealtime). The proximity loop asks on every
+    // tick; reusing a recent answer keeps the on-demand phone fix below from running more than ~twice a minute.
+    @Volatile private var zoneCache: Triple<Long, Int, Boolean>? = null
+
+    /**
+     * Is the CAR parked inside one of the user's proximity safe zones? Gates approach-unlock, walk-away
+     * lock and the cloud backstop (#42). ONLY the proximity zones count; the Sentry trusted areas are a
+     * separate list and must never suppress the digital key.
+     *
+     * #114: the 0.3.2 version trusted the cached car position with no age check. That snapshot only
+     * refreshes while the app is open, so after a drive it was the PREVIOUS location and the behaviour
+     * looked inverted (no lock away from home, lock at home). Positions are now used only when fresh -
+     * see [ExclusionZoneResolver]. If neither the car snapshot nor the cached phone fix is fresh, we take
+     * one bounded fresh phone fix; if that also fails we fail TOWARD acting (return false), with a log.
+     */
+    private suspend fun exclusionZoneCheck(): Boolean {
+        val zones = config.current().proximityExclusionZones
+        if (zones.isEmpty()) { zoneCache = null; return false }
+        val now = android.os.SystemClock.elapsedRealtime()
+        zoneCache?.let { (at, key, inZone) -> if (key == zones.hashCode() && now - at in 0..ZONE_DECISION_CACHE_MS) return inZone }
+
+        val pos = vehicleState.state.value?.basicVehicleStatus?.position
+        val carAge = vehicleState.snapshotAgeMs()
+        val carFix = if (pos?.latitude != null && pos.longitude != null && carAge != null) {
+            com.openzeekr.app.remote.ExclusionZoneResolver.Fix(
+                pos.latitude, pos.longitude, carAge, trusted = pos.posCanBeTrusted != false,
+            )
+        } else null
+        var d = com.openzeekr.app.remote.ExclusionZoneResolver.decide(zones, carFix, sentryAutoArm.cachedPhoneFix())
+        if (d.inZone == null) {
+            val fresh = sentryAutoArm.freshPhoneFix(ZONE_FRESH_FIX_TIMEOUT_MS)
+            if (fresh != null) d = com.openzeekr.app.remote.ExclusionZoneResolver.decide(zones, carFix, fresh)
+        }
+        val inZone = d.inZone ?: false
+        val prev = zoneCache?.third
+        if (prev != inZone || d.inZone == null) {
+            com.openzeekr.app.util.Logx.d(
+                "prox",
+                "safe-zone check: ${if (d.inZone == null) "UNKNOWN - proceeding with the proximity action (fail toward acting)" else if (inZone) "car INSIDE a safe zone" else "car outside safe zones"} " +
+                    "[source=${d.source}; ${d.detail}]",
+            )
+        }
+        zoneCache = Triple(now, zones.hashCode(), inZone)
+        return inZone
+    }
+
     /** Call after the base URL / sign algo changes so the HTTP client rebuilds. */
     fun onEndpointChanged() = apiClient.rebuild()
 
     companion object {
-        /** #42: when the car can't be placed and we fall back to the phone's cached fix, reject a fix
-         *  older than this - a frozen pre-arrival location must not decide a lock. 3 min is fresh enough
-         *  to be real yet old enough not to reject a normally-cached fix. */
-        private const val EXCLUSION_PHONE_FIX_MAX_AGE_MS = 3 * 60_000L
+        /** #114: reuse a safe-zone decision for this long (the loop re-asks every tick). */
+        private const val ZONE_DECISION_CACHE_MS = 30_000L
+
+        /** #114: bounded wait for a fresh phone fix when no fresh position is cached. */
+        private const val ZONE_FRESH_FIX_TIMEOUT_MS = 4_000L
     }
 }

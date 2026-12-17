@@ -20,11 +20,20 @@ import kotlinx.coroutines.launch
 class VehicleStatusHolder(
     private val control: RemoteControlRepository,
     private val scope: CoroutineScope,
+    /** Monotonic clock (ms). Injected for tests; elapsedRealtime survives wall-clock changes. */
+    private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
 ) {
     private val _state = MutableStateFlow<VehicleStatusBean?>(null)
     val state: StateFlow<VehicleStatusBean?> = _state.asStateFlow()
 
     @Volatile var lastError: String? = null; private set
+
+    /** [clock] time of the last successful fetch, 0 = never. Polling only runs in the foreground, so in
+     *  the background [state] can be hours old: callers that act on it (safe zones, #114) must check this. */
+    @Volatile var lastOkAtMs: Long = 0L; private set
+
+    /** Age in ms of [state], or null if nothing was ever fetched. */
+    fun snapshotAgeMs(): Long? = lastOkAtMs.takeIf { it > 0L }?.let { clock() - it }
     private var job: Job? = null
     private var burstJob: Job? = null
 
@@ -62,7 +71,7 @@ class VehicleStatusHolder(
 
     suspend fun refresh() {
         when (val r = control.status()) {
-            is CallResult.Ok -> { logStateTransitions(r.value); _state.value = r.value; lastError = null }
+            is CallResult.Ok -> { logStateTransitions(r.value); _state.value = r.value; lastOkAtMs = clock(); lastError = null }
             is CallResult.Err -> lastError = r.message
         }
     }

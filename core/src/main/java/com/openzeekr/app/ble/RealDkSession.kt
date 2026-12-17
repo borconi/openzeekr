@@ -93,6 +93,12 @@ class RealDkSession(
     // either version, so this only governs what we SEND. See DkProtocol.versionForVin.
     @Volatile private var protoVer: Byte = DkProtocol.VER_ZEEKR
 
+    /** DIAG (issue #3): the handshake step currently blocked on a car reply ("sent 0x103, awaiting
+     *  0x104"), or null when no handshake step is in flight. Read by DkBleManager when the link drops so
+     *  the error names WHERE the handshake died instead of only the bare GATT status (e.g. 257). */
+    @Volatile var handshakeStage: String? = null
+        private set
+
     // DEBUG: when set (during [probeControl]), every decrypted inbound frame is also handed here so
     // the probe can log exactly what the car sends back (opcode + body). Null in normal operation.
     @Volatile private var probeSink: ((Int, ByteArray) -> Unit)? = null
@@ -110,6 +116,7 @@ class RealDkSession(
             ?: throw IllegalStateException("no DK credential provisioned (enrol + key-info first)")
         DkPayload.resetSeq()
         cryptoReady = false
+        handshakeStage = null
         // Pick the framing version for this car up front: Zeekr X (BX1E) = v6 (FE 06 + short confirm),
         // everything else = v3. Governs every frame we send this session, incl. the 0x0101 confirm.
         protoVer = DkProtocol.versionForVin(cred.vin)
@@ -503,6 +510,7 @@ class RealDkSession(
      */
     fun reset() {
         isEstablished = false; cryptoReady = false; cmacKeyCache = null
+        handshakeStage = null   // DkBleManager reads it BEFORE calling reset() on a drop
         establishedAtMs = 0L; lastVerifiedMs = 0L; lastAuth182Ms = 0L; lastAuth121Ms = 0L
         // Stop the positioning beacon - the session is gone, so the advert must go with it.
         runCatching { transport.stopPositioningBeacon() }
@@ -701,6 +709,8 @@ class RealDkSession(
     private suspend fun exchangeRaw(cmdId: Int, plainBody: ByteArray, encrypt: Boolean, expect: Int, timeoutMs: Long = this.timeoutMs): ByteArray {
         val def = CompletableDeferred<ByteArray>()
         pending[expect] = def
+        val stage = if (!isEstablished) DkLinkDiag.stage(cmdId, expect) else null
+        if (stage != null) handshakeStage = stage
         try {
             // DIAG (frame-diff vs stock): log the exact plaintext we send, so we can byte-compare every
             // handshake/calibration frame against a stock capture and find any clean-room divergence.
@@ -714,6 +724,9 @@ class RealDkSession(
                 ?: error("DK handshake stalled - sent ${hex(cmdId)}, no ${hex(expect)} reply within ${timeoutMs}ms")
         } finally {
             pending.remove(expect)
+            // Clear only if no later step replaced it. Left set on a link drop mid-await: the drop
+            // callback reads it BEFORE reset() completes the waiter, so the stage survives into the error.
+            if (stage != null && handshakeStage == stage) handshakeStage = null
         }
     }
 

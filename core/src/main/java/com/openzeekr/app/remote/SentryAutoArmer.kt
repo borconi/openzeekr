@@ -97,10 +97,10 @@ class SentryAutoArmer(
      * times out. Guarded against the SecurityException a revoked permission would still throw.
      */
     @SuppressLint("MissingPermission")
-    suspend fun currentLocation(): Location? {
+    suspend fun currentLocation(timeoutMs: Long = LOCATION_TIMEOUT_MS): Location? {
         if (!hasLocationPermission()) { Logx.d("sentry", "location: ACCESS_FINE/COARSE_LOCATION not granted"); return null }
         val client = runCatching { LocationServices.getFusedLocationProviderClient(appCtx) }.getOrNull() ?: return null
-        return withTimeoutOrNull(LOCATION_TIMEOUT_MS) {
+        return withTimeoutOrNull(timeoutMs) {
             val fresh = runCatching {
                 val req = CurrentLocationRequest.Builder()
                     .setPriority(Priority.PRIORITY_BALANCED_POWER_ACCURACY)
@@ -153,6 +153,26 @@ class SentryAutoArmer(
         }
         return enclosingZone(loc, zones) != null
     }
+
+    /** The phone's cached last location as a resolver fix with its real age (#114), or null when there is
+     *  no permission / no cached fix. Never blocks on a new GPS fix. */
+    @SuppressLint("MissingPermission")
+    suspend fun cachedPhoneFix(): ExclusionZoneResolver.Fix? {
+        if (!hasLocationPermission()) return null
+        val client = runCatching { LocationServices.getFusedLocationProviderClient(appCtx) }.getOrNull() ?: return null
+        val loc = withTimeoutOrNull(FAST_LOCATION_TIMEOUT_MS) {
+            runCatching { awaitLocation { client.lastLocation } }.getOrNull()
+        } ?: return null
+        return loc.toFix()
+    }
+
+    /** A FRESH phone fix (bounded wait), for when neither the car snapshot nor the cached fix is fresh. */
+    suspend fun freshPhoneFix(timeoutMs: Long): ExclusionZoneResolver.Fix? = currentLocation(timeoutMs)?.toFix()
+
+    private fun Location.toFix() = ExclusionZoneResolver.Fix(
+        lat = latitude, lng = longitude,
+        ageMs = (SystemClock.elapsedRealtimeNanos() - elapsedRealtimeNanos) / 1_000_000L,
+    )
 
     /** Bridge a Play-services Task<Location> into a suspend result (null on failure/cancel). */
     private suspend fun awaitLocation(task: () -> com.google.android.gms.tasks.Task<Location>): Location? =

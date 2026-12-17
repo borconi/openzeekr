@@ -311,6 +311,11 @@ class CalibrationTestController(
         if (!ble.hasCredential) { finishErr("No DK key provisioned - provision the key first (Setup)."); return false }
         setState { it.copy(phase = Phase.CONNECTING, busy = true, message = "Connecting to the car over BLE…") }
         if (ble.state.value == DkBleManager.State.IDLE || ble.state.value == DkBleManager.State.ERROR) {
+            // User-initiated (a calibration button), like SetupScreen/ForceUnlock: clear the auto-reconnect
+            // handshake backoff first. Otherwise, after a few failed handshakes, reconnectLast()/connect()
+            // silently return, nothing connects for 25 s, and the error below shows the STALE lastError
+            // from the earlier failure (e.g. "disconnected (status=257)") as if this attempt produced it.
+            ble.resetHandshakeBackoff()
             runCatching { if (!ble.reconnectLast()) ble.connect(null) }
         }
         val ready = withTimeoutOrNull(25_000) {

@@ -3,6 +3,23 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
+## [0.3.3] - 2026-12-17
+
+### Fixed
+- **Safe zones no longer behave backwards.** In 0.3.2 a safe zone could stop the car locking when you
+  walked away somewhere else, and let it lock while parked at home. The app was using the car's
+  location from the last time you opened it, which after a drive was the previous place. It now uses
+  only an up-to-date location: the car's, if the app fetched it in the last few minutes, otherwise your
+  phone's. If neither is available it takes a quick fresh fix from the phone. If it still can't tell,
+  walk-away lock and approach unlock work as if no safe zone were set, so the car is never left open.
+  (#114, #101)
+- **Zeekr X Bluetooth key: a failed connection no longer gets stuck.** If setup with a Zeekr X failed
+  part-way, the half-open link stayed up and blocked every later connect or calibration attempt until
+  the car dropped it, which showed as "Status 257". The app now closes the failed link straight away so
+  the next attempt starts clean. Calibration also retries properly now instead of showing an old error.
+  Error messages now say which step of the key handshake failed, which helps us diagnose. Zeekr X
+  owners, please send a new log on #3. (#3)
+
 ## [0.3.2] - 2026-12-14
 
 ### Fixed

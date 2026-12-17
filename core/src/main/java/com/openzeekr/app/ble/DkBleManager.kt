@@ -874,12 +874,26 @@ class DkBleManager(base: Context) : DkTransport {
     private val gattCallback = object : android.bluetooth.BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
-            Logx.d("ble", "onConnectionStateChange status=$status newState=$newState")
+            Logx.d("ble", "onConnectionStateChange status=${DkLinkDiag.statusName(status)} newState=$newState (${_state.value})")
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 _state.value = State.CONNECTED
                 discoveryRequested = false; setupLaunched = false   // fresh connection: re-arm one-shot guards
-                g.requestMtu(247)
+                val mtuQueued = g.requestMtu(247)
+                if (!mtuQueued) Logx.w("ble", "requestMtu(247) not queued - onMtuChanged may never arrive")
+                // Zeekr X only: a link whose MTU exchange / discovery never completes would otherwise sit
+                // in CONNECTED forever (connect() ignores every later call). Close it and fail cleanly.
+                if (DkProtocol.isZeekrX(credential?.vin)) scope.launch {
+                    delay(SETUP_WATCHDOG_MS)
+                    if (DkLinkDiag.setupStalled(true, gatt === g, _state.value == State.CONNECTED, setupLaunched)) {
+                        failSetup(g, "GATT setup stalled: ${if (discoveryRequested) "service discovery" else "MTU exchange"} " +
+                            "did not complete within ${SETUP_WATCHDOG_MS / 1000}s")
+                    }
+                }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                // DIAG (issue #3): capture WHERE the handshake was and any setup error already reported on
+                // this link BEFORE abortSetup()/reset() clear them, so the final error says more than "257".
+                val stage = (session as? RealDkSession)?.handshakeStage
+                val priorError = if (_state.value == State.ERROR) lastError else null
                 // A dropped link invalidates the DK session: the derived GCM keys and the
                 // car's per-connection pairing epoch cannot be reused. reset() (NOT close())
                 // clears them while keeping the transport's inbound handler wired, so the
@@ -901,17 +915,18 @@ class DkBleManager(base: Context) : DkTransport {
                     wasReady -> _state.value = State.IDLE   // ready-link drop: liveness/keep-alive decides
                     connectFailed && !deliberate -> {
                         setupRetries = 0
-                        onConnectFailed("connect failed (status=$status)")
+                        onConnectFailed("connect failed (status=${DkLinkDiag.statusName(status)})")
                     }
                     // Unexpected mid-setup drop (status 19, car/stack contention) with a known device:
                     // retry FAST via reconnectLast instead of the ~20 s offloaded presence scan.
                     !deliberate && lastDevice != null && setupRetries < MAX_SETUP_RETRIES -> {
                         setupRetries++
                         _state.value = State.IDLE // reconnectLast requires a resting state
-                        Logx.w("ble", "setup drop (status=$status) — fast reconnectLast retry #$setupRetries/$MAX_SETUP_RETRIES")
+                        Logx.w("ble", "setup drop: ${DkLinkDiag.disconnectMessage(status, stage, priorError)} " +
+                            "— fast reconnectLast retry #$setupRetries/$MAX_SETUP_RETRIES")
                         scope.launch { delay(SETUP_RETRY_DELAY_MS); reconnectLast() }
                     }
-                    else -> { setupRetries = 0; fail("disconnected (status=$status)") }
+                    else -> { setupRetries = 0; fail(DkLinkDiag.disconnectMessage(status, stage, priorError)) }
                 }
             }
         }
@@ -920,22 +935,24 @@ class DkBleManager(base: Context) : DkTransport {
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
             maxChunk = (mtu - 3).coerceAtLeast(20)
             // Guard: some cars (Zeekr X) fire onMtuChanged twice -> don't kick a second discoverServices.
-            if (discoveryRequested) { Logx.d("ble", "mtu=$mtu (duplicate onMtuChanged - ignored)"); return }
+            if (discoveryRequested) { Logx.d("ble", "mtu=$mtu status=${DkLinkDiag.statusName(status)} (duplicate onMtuChanged - ignored)"); return }
             discoveryRequested = true
-            Logx.d("ble", "mtu=$mtu maxChunk=$maxChunk -> discoverServices")
-            g.discoverServices()
+            Logx.d("ble", "mtu=$mtu status=${DkLinkDiag.statusName(status)} maxChunk=$maxChunk -> discoverServices")
+            if (!g.discoverServices()) Logx.w("ble", "discoverServices() not queued - onServicesDiscovered may never arrive")
         }
 
         @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
-            val svc = g.getService(UUID.fromString(DkProtocol.SERVICE_UUID)) ?: run { fail("DK service not found"); return }
+            if (status != BluetoothGatt.GATT_SUCCESS) Logx.w("ble", "onServicesDiscovered status=${DkLinkDiag.statusName(status)}")
+            val svc = g.getService(UUID.fromString(DkProtocol.SERVICE_UUID))
+                ?: run { failSetup(g, "DK service not found (discovery status=${DkLinkDiag.statusName(status)})"); return }
             chWrite1 = svc.getCharacteristic(UUID.fromString(DkProtocol.CHAR_CH1_WRITE))
             chNotify1 = svc.getCharacteristic(UUID.fromString(DkProtocol.CHAR_CH1_NOTIFY))
             chWrite2 = svc.getCharacteristic(UUID.fromString(DkProtocol.CHAR_CH2_WRITE))
             chNotify2 = svc.getCharacteristic(UUID.fromString(DkProtocol.CHAR_CH2_NOTIFY))
             Logx.d("ble", "services discovered: ch1w=${chWrite1 != null} ch1n=${chNotify1 != null} " +
                 "ch2w=${chWrite2 != null} ch2n=${chNotify2 != null}")
-            if (chWrite1 == null || chNotify1 == null) { fail("DK characteristics missing"); return }
+            if (chWrite1 == null || chNotify1 == null) { failSetup(g, "DK characteristics missing"); return }
             // Guard: a duplicate onServicesDiscovered (seen on the Zeekr X) must NOT launch a second
             // setup coroutine - the second's enableNotify collides with the first mid-handshake and
             // tears the link down before the cert exchange completes.
@@ -975,7 +992,7 @@ class DkBleManager(base: Context) : DkTransport {
         // makes Android re-attempt pairing on every reconnect = the constant buzz. Safe: the DK handshake is
         // app-layer and needs no link bond, and no calibration bond exists this early in setup.
         runCatching { clearBond(g.device, "connect cleanup") }
-        if (!enableNotify(g, chNotify1!!)) { fail("enable notify 2A11 failed"); return }
+        if (!enableNotify(g, chNotify1!!)) { failSetup(g, "enable notify 2A11 failed"); return }
         chNotify2?.let { if (!enableNotify(g, it)) Log.w(TAG, "enable notify 2A13 failed (continuing)") }
         // Bail if the link dropped during notify setup — never run the handshake on a dead GATT
         // (this is the "write failed for 0x0101" after a mid-setup status-19 drop).
@@ -1019,8 +1036,32 @@ class DkBleManager(base: Context) : DkTransport {
                 handshakeBackoffUntilMs = System.currentTimeMillis() + backoff
                 Logx.w("ble", "DK handshake failed ${handshakeFailStreak}x - backing off auto-reconnect ${backoff / 1000}s")
             }
-            fail("DK handshake: ${e.message}")
+            failSetup(g, "DK handshake: ${e.message}")
         }
+    }
+
+    /**
+     * GATT setup on [g] failed (discovery, notify-enable, handshake, or the X setup watchdog).
+     * Zeekr X only ([DkLinkDiag.closeLinkOnSetupFailure]): close the link NOW. Before, the failed link
+     * stayed open in ERROR with `gatt` still set, so the next connect() (calibration's ensureSession,
+     * keep-alive) moved to CONNECTING and then hit connectDevice's "a GATT client is already active"
+     * dedupe: no connectGatt, no watchdog, state stuck in CONNECTING until the car dropped the orphan,
+     * which was then reported as "connect failed (status=257)". close() suppresses the DISCONNECTED
+     * callback, so the cleanup it would have done is done here. Other models: unchanged (fail only).
+     * Safe from the setup coroutine itself: no abortSetup() (would cancel us) and nothing suspends after.
+     */
+    @SuppressLint("MissingPermission")
+    private fun failSetup(g: BluetoothGatt, msg: String) {
+        if (gatt === g && DkLinkDiag.closeLinkOnSetupFailure(credential?.vin)) {
+            Logx.w("ble", "X: setup failed on a live link - closing it so the next connect starts clean")
+            (session as? RealDkSession)?.reset()
+            chWrite1 = null; chWrite2 = null; chNotify1 = null; chNotify2 = null
+            reasm1.reset(); reasm2.reset()
+            lastRemoteRssi = null; rssiReadPending = false
+            runCatching { g.disconnect(); g.close() }
+            gatt = null
+        }
+        fail(msg)
     }
 
     /**
@@ -1281,6 +1322,9 @@ class DkBleManager(base: Context) : DkTransport {
         // to beat the ~20 s offloaded presence scan). Exhausted → fall back to the scan path.
         private const val MAX_SETUP_RETRIES = 3
         private const val SETUP_RETRY_DELAY_MS = 900L
+        // Zeekr X: MTU exchange + service discovery normally finish in ~1-2 s after CONNECTED. If no setup
+        // coroutine has launched by this time the link is wedged; close it rather than sit in CONNECTED.
+        private const val SETUP_WATCHDOG_MS = 10_000L
         // Auto-reconnect backoff after repeated DK-handshake failures (car won't complete the handshake).
         private const val HANDSHAKE_FAIL_THRESHOLD = 3
         private const val HANDSHAKE_BACKOFF_BASE_MS = 30_000L

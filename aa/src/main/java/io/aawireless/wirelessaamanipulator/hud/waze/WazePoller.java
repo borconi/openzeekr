@@ -72,6 +72,9 @@ public final class WazePoller {
     /** Half-width of the query box in metres (forward reach of the box). */
     private final double boxHalfM;
     private long errorBackoffMs;
+    /** True while the persisted gate was set by a SUCCESSFUL poll's speed-based interval (not by a
+     *  quota/error back-off), so a later speed-up may pull the next poll earlier. In-memory only. */
+    private boolean gateIsSpeedBased = false;
 
     private volatile Thread thread;
     private volatile boolean running;
@@ -141,7 +144,7 @@ public final class WazePoller {
                 // Clock moved backwards or absurd future value -> reset the gate.
                 if (nextAllowed > now + QUOTA_BACKOFF_MS) nextAllowed = 0;
 
-                if (now < nextAllowed) {
+                if (now < nextAllowed && !speedUpMakesPollDue(now)) {
                     sleep(Math.min(nextAllowed - now, 20_000L));
                     continue;
                 }
@@ -163,6 +166,7 @@ public final class WazePoller {
                 lastFailed = false;
                 errorBackoffMs = minIntervalMs;                   // reset backoff on success
                 setNextAllowed(System.currentTimeMillis() + nextIntervalMs(speedMps));
+                gateIsSpeedBased = true;
 
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
@@ -170,14 +174,29 @@ public final class WazePoller {
             } catch (WazeClient.QuotaException q) {
                 Log.w(TAG, "Quota/rate limit hit - backing off " + (QUOTA_BACKOFF_MS / 60000) + " min");
                 lastFailed = true;
+                gateIsSpeedBased = false;
                 setNextAllowed(System.currentTimeMillis() + QUOTA_BACKOFF_MS);
             } catch (Exception e) {
                 Log.w(TAG, "Poll failed: " + e.getMessage() + " - backoff " + (errorBackoffMs / 1000) + "s");
                 lastFailed = true;
+                gateIsSpeedBased = false;
                 setNextAllowed(System.currentTimeMillis() + errorBackoffMs);
                 errorBackoffMs = Math.min(errorBackoffMs * 2, MAX_ERROR_BACKOFF_MS);
             }
         }
+    }
+
+    /**
+     * The next poll's interval was fixed from the speed at the LAST poll. If the car has sped up since
+     * (e.g. polled at 20 km/h -> up to 15 min wait, now at 120 km/h the 10 km box is outrun in ~5 min),
+     * the poll is due once the interval for the CURRENT speed has passed since the last success.
+     * Never shortens a quota/error back-off, and never goes below the configured minimum interval.
+     */
+    private boolean speedUpMakesPollDue(long now) {
+        if (!gateIsSpeedBased || lastSuccessMs <= 0) return false;
+        double speedMps = CarLocationStore.getSpeedMps();
+        if (Double.isNaN(speedMps) || speedMps <= PARKED_SPEED_MPS) return false;
+        return now >= lastSuccessMs + nextIntervalMs(speedMps);
     }
 
     /**

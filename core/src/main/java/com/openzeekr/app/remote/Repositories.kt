@@ -2,6 +2,8 @@ package com.openzeekr.app.remote
 
 import android.util.Base64
 import com.openzeekr.app.config.ConfigStore
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import com.openzeekr.app.net.ApiClient
 import com.openzeekr.app.net.model.LoginRequest
 import com.openzeekr.app.net.model.RemoteControlResponse
@@ -65,6 +67,18 @@ class AuthRepository(private val store: ConfigStore, private val client: ApiClie
 }
 
 class RemoteControlRepository(private val store: ConfigStore, private val client: ApiClient) {
+
+    // Publish successful reads to observers outside the foreground UI, including identical polls.
+    // Capture the owner before the request so late responses cannot follow a vehicle switch.
+    data class Observation(
+        val userId: String,
+        val vin: String,
+        val status: VehicleStatusBean? = null,
+        val sentry: Boolean? = null,
+    )
+
+    private val observations = MutableSharedFlow<Observation>(extraBufferCapacity = 8)
+    val vehicleUpdates = observations.asSharedFlow()
 
     /** Last status key-structure we logged; used to dump the schema only when it changes (not per poll). */
     private var lastStatusKeyTree: String? = null
@@ -145,6 +159,9 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
                     // Body = command/serviceId/setting{serviceParameters,...}; the account is
                     // identified by the bearer token + X-VIN header, not a body field.
                     val resp = client.api.sendControl(cmd.toRequest(extraParams = extraParams))
+                    if (resp.data != null && (cmd == Command.SENTINEL_ON || cmd == Command.SENTINEL_OFF)) {
+                        observations.tryEmit(Observation(cfg.userId, cfg.vin, sentry = cmd == Command.SENTINEL_ON))
+                    }
                     resp.data ?: error(resp.message ?: "command failed (code=${resp.code})")
                 }
             }
@@ -204,7 +221,9 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
                 com.openzeekr.app.util.Logx.d("status", "keys=$keyTree")
             }
             // `data` is a raw JsonObject; map it tolerantly (never throws on shape).
-            VehicleStatus.parse(obj)
+            VehicleStatus.parse(obj).also {
+                observations.tryEmit(Observation(cfg.userId, cfg.vin, status = it))
+            }
         }
     }
 
@@ -218,7 +237,7 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
             val cfg = store.current()
             require(cfg.vin.isNotBlank()) { "VIN not configured" }
             val data = client.api.remoteControlState().data ?: error("state failed")
-            buildMap {
+            buildMap<String, String> {
                 for ((k, v) in data) {
                     if (v is kotlinx.serialization.json.JsonNull) continue
                     (v as? kotlinx.serialization.json.JsonPrimitive)?.let { put(k, it.content) }
@@ -229,6 +248,11 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
                     ?.firstOrNull { box -> (box["boxId"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "3" }
                     ?.let { box -> (box["status"] as? kotlinx.serialization.json.JsonPrimitive)?.content }
                     ?.let { put("gloveboxLocked", it) }
+            }.also { state ->
+                val flag = state["vstdModeState"]
+                if (flag == "1" || flag == "0") {
+                    observations.tryEmit(Observation(cfg.userId, cfg.vin, sentry = flag == "1"))
+                }
             }
         }
     }

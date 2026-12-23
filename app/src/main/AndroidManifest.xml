@@ -109,6 +109,14 @@
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="car_alerts" />
 
+        <activity
+            android:name=".widget.WidgetConfigActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
         <!-- Home-screen quick-action widget (Jetpack Glance). Not exported: only the system AppWidget
              host and our own ActionCallbacks talk to it. One resizable widget; its layout adapts to
              the cell size via SizeMode.Exact. -->

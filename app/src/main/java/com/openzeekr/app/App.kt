@@ -26,6 +26,7 @@ class App : Application(), DepsHolder {
         // in Android settings even before the first message arrives.
         CarNotifier.ensureChannels(this)
         deps = Deps(this)
+        com.openzeekr.app.widget.WidgetData.start(this, deps)
         registerActivityLifecycleCallbacks(ForegroundTracker())
         // Arm the opt-in lock-screen force-unlock: registers the runtime ACTION_SCREEN_ON receiver (it
         // can't be manifest-declared) that, when the feature is enabled and the phone is still locked,

@@ -7,8 +7,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.MutablePreferences
-import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import com.openzeekr.app.config.Units
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
@@ -74,15 +76,11 @@ import kotlinx.coroutines.withTimeout
  *   - Small  (~2x1): Lock/Unlock toggle + Trunk.
  *   - Medium (~4x1): Lock/Unlock, Trunk, Charge port, Sentry.
  *   - Large  (~4x2): Lock/Unlock, Trunk, Charge port / Flash + honk, Sentry.
- * Lock/Unlock and Sentry are single state-aware toggles (optimistic, cached per widget).
- * The status line in the header shows the last action's progress / result (or "Open app to sign in"
- * when not configured). Only the look changes here; every button still routes through the same
- * [CommandActionCallback] and [Command] values as before.
+ * Per-instance preferences select the readings and actions. WidgetData shares vehicle updates.
  */
 class QuickActionWidget : GlanceAppWidget() {
 
-    // Per-widget state: the one-line status string shown in the header. Persisted via Glance's
-    // default Preferences store so it survives recomposition / process death.
+    // Each placement keeps its own action selection, metrics and temporary command feedback.
     override val stateDefinition = PreferencesGlanceStateDefinition
 
     // Pick the layout from the ACTUAL cell size (Exact), not from a fixed bucket set. Real launcher
@@ -118,13 +116,9 @@ private val LabelKey = ActionParameters.Key<String>("oz_widget_label")
 /** Preferences key for the status line (per widget instance). */
 internal val StatusKey = stringPreferencesKey("oz_widget_status")
 
-/** Last widget-driven lock state, so the Lock/Unlock toggle flips right after a tap (the car's own
- *  status poll lags). Set only on a successful LOCK/UNLOCK from the widget. */
-internal val LockedKey = booleanPreferencesKey("oz_widget_locked")
-
-/** Last widget-driven Sentry state, so the Sentry toggle flips right after a tap (no reliable live
- *  readback). Set only on a successful SENTINEL_ON/OFF from the widget. */
-internal val SentryKey = booleanPreferencesKey("oz_widget_sentry")
+private val StatusTime = longPreferencesKey("widget_status_time")
+private val StatusOwner = stringPreferencesKey("widget_status_owner")
+private val OwnerKey = ActionParameters.Key<String>("widget_owner")
 
 /**
  * The widget's colours and corner radii. They mirror ui/theme/Theme.kt (a widget cannot read the app's Compose
@@ -185,30 +179,30 @@ private fun WidgetBody() {
     val prefs = currentState<Preferences>()
     val size = LocalSize.current
 
-    // Read the already-built app state (non-suspending) to drive the header: a real signed-out
-    // state should look intentional, not like an error.
+    // Config changes can arrive during an active Glance session.
     val deps = (context.applicationContext as? DepsHolder)?.deps
-    val cfg = deps?.config?.current()
+    val cfg = deps?.config?.config?.collectAsState()?.value
     val ready = cfg != null && cfg.accessToken.isNotBlank() && cfg.vin.isNotBlank()
     val nickname = cfg?.carNickname?.ifBlank { context.getString(R.string.app_name) }
         ?: context.getString(R.string.app_name)
     val w = widgetColors(cfg?.theme ?: ThemeKeys.DEFAULT)
 
-    // Status: last action result if present, else a sensible resting line.
-    val status = prefs[StatusKey].orEmpty().ifBlank {
-        if (ready) context.getString(R.string.widget_status_ready)
-        else context.getString(R.string.widget_status_sign_in)
+    val owner = cfg?.widgetOwner().orEmpty()
+    val data = WidgetData.readings.collectAsState().value.takeIf { ready && it.owner == owner }
+    val feedback = prefs[StatusKey]?.takeIf {
+        prefs[StatusOwner] == owner && System.currentTimeMillis() - (prefs[StatusTime] ?: 0L) in 0L..15000L
     }
-
-    // Single Lock/Unlock TOGGLE: when the car reports locked ("1") the tile offers Unlock, otherwise
-    // Lock. centralLockingStatus lives on drivingSafetyStatus (the same field the app + proximity use);
-    // a null (state not polled yet) falls through to Lock, the safe default.
-    val liveLocked = deps?.vehicleState?.state?.collectAsState()?.value
-        ?.additionalVehicleStatus?.drivingSafetyStatus?.centralLockingStatus == "1"
-    // Prefer the last widget-driven lock state so the toggle flips the instant you tap it (the car's
-    // own status poll lags a lock/unlock); fall back to the car's reported state when nothing cached.
-    val locked = prefs[LockedKey] ?: liveLocked
-    val lockToggle = if (locked)
+    val metrics = buildList {
+        if (prefs[BatteryKey] != false) data?.battery?.let { add(if (data.charging) "⚡$it%" else "$it%") }
+        if (prefs[RangeKey] != false) data?.rangeKm?.let { add(Units.distance(it, cfg?.distanceUnit.orEmpty())) }
+    }
+    val status = when {
+        !ready -> context.getString(R.string.widget_status_sign_in)
+        feedback != null -> feedback
+        metrics.isEmpty() -> context.getString(R.string.widget_status_ready)
+        else -> metrics.joinToString(" · ")
+    }
+    val lockToggle = if (data?.locked == true)
         ActionSpec(Command.UNLOCK, R.drawable.ic_widget_unlock, w.energy, context.getString(R.string.vehicle_unlock))
     else
         ActionSpec(Command.LOCK, R.drawable.ic_widget_lock, w.good, context.getString(R.string.vehicle_lock))
@@ -218,10 +212,7 @@ private fun WidgetBody() {
     val charge = ActionSpec(Command.CHARGE_LID_OPEN, R.drawable.ic_widget_charge, w.charge, context.getString(R.string.widget_charge_short))
     val flash = ActionSpec(Command.FLASH_HORN, R.drawable.ic_widget_flash, w.energy, context.getString(R.string.widget_flash_short))
 
-    // Single Sentry on/off TOGGLE (optimistic: Sentry has no reliable live readback, so the last
-    // widget-driven state drives the tile; default off -> the tile offers "Sentry on").
-    val sentryActive = prefs[SentryKey] ?: false
-    val sentryToggle = if (sentryActive)
+    val sentryToggle = if (data?.sentry == true)
         ActionSpec(Command.SENTINEL_OFF, R.drawable.ic_widget_sentry_off, w.muted, context.getString(R.string.widget_sentry_off_short))
     else
         ActionSpec(Command.SENTINEL_ON, R.drawable.ic_widget_sentry, w.accent, context.getString(R.string.widget_sentry_on_short))
@@ -232,31 +223,35 @@ private fun WidgetBody() {
     // wraps to two rows just because its cell is also tall.
     val allInOneRow = size.width >= QuickActionWidget.ROW5_MIN
     val large = wide && tall
+    val tiles = visibleTiles(prefs[TilesKey], wide, large || allInOneRow).map {
+        when (it) {
+            Tile.LOCK -> lockToggle
+            Tile.TRUNK -> trunk
+            Tile.PORT -> charge
+            Tile.FLASH -> flash
+            Tile.SENTRY -> sentryToggle
+        }
+    }
+    val stamp = data?.updated?.takeIf { it > 0 && metrics.isNotEmpty() && feedback == null }?.let {
+        val date = java.util.Date(it)
+        val format = if (android.text.format.DateUtils.isToday(it)) android.text.format.DateFormat.getTimeFormat(context)
+            else android.text.format.DateFormat.getDateFormat(context)
+        format.format(date)
+    }
 
     Column(
         GlanceModifier
             .fillMaxSize()
             .background(w.card)
             .cornerRadius(w.cardRadius.dp)
-            .padding(if (large) 12.dp else 10.dp),
+            .padding(horizontal = if (wide) 10.dp else 6.dp, vertical = if (size.height >= 130.dp) 10.dp else 4.dp),
     ) {
-        // Header. Large/Medium show the car name; Small shows just the dot + status to save width.
-        Header(w, nickname = nickname, status = status, ready = ready, showName = wide)
-        Spacer(GlanceModifier.height(if (large) 8.dp else 6.dp))
-
-        // defaultWeight() must be resolved in THIS ColumnScope, so the row-weight modifier is built
-        // here and passed down - it gives each tile row an equal share of the remaining height.
-        when {
-            // Wide enough for all five side by side: ONE row, even if the cell is also tall (5x1).
-            allInOneRow -> TileRow(w, GlanceModifier.fillMaxWidth().defaultWeight(), ready, lockToggle, trunk, charge, flash, sentryToggle)
-            // Not wide enough for five, but tall: stack into two rows (3 + 2).
-            large -> {
-                TileRow(w, GlanceModifier.fillMaxWidth().defaultWeight(), ready, lockToggle, trunk, charge)
-                Spacer(GlanceModifier.height(6.dp))
-                TileRow(w, GlanceModifier.fillMaxWidth().defaultWeight(), ready, flash, sentryToggle)
-            }
-            wide -> TileRow(w, GlanceModifier.fillMaxWidth().defaultWeight(), ready, lockToggle, trunk, charge, sentryToggle)
-            else -> TileRow(w, GlanceModifier.fillMaxWidth().defaultWeight(), ready, lockToggle, trunk)
+        Header(w, nickname = stamp ?: nickname, status = status, ready = ready, showName = wide)
+        Spacer(GlanceModifier.height(if (size.height >= 130.dp) 8.dp else 3.dp))
+        val columns = if (large && !allInOneRow && tiles.size == 5) 3 else tiles.size
+        tiles.chunked(columns).forEachIndexed { index, row ->
+            if (index > 0) Spacer(GlanceModifier.height(6.dp))
+            TileRow(w, GlanceModifier.fillMaxWidth().defaultWeight(), ready, owner, row)
         }
     }
 }
@@ -275,12 +270,12 @@ private fun Header(w: WColors, nickname: String, status: String, ready: Boolean,
         Spacer(GlanceModifier.width(7.dp))
         if (showName) {
             Text(
-                nickname,
+                nickname, modifier = GlanceModifier.defaultWeight(),
                 maxLines = 1,
                 style = TextStyle(color = w.text, fontWeight = FontWeight.Bold, fontSize = 13.sp),
             )
         }
-        Spacer(GlanceModifier.defaultWeight())
+        if (!showName) Spacer(GlanceModifier.defaultWeight())
         Text(
             status,
             maxLines = 1,
@@ -290,18 +285,18 @@ private fun Header(w: WColors, nickname: String, status: String, ready: Boolean,
 }
 
 @Composable
-private fun TileRow(w: WColors, modifier: GlanceModifier, ready: Boolean, vararg specs: ActionSpec) {
+private fun TileRow(w: WColors, modifier: GlanceModifier, ready: Boolean, owner: String, specs: List<ActionSpec>) {
     Row(modifier) {
         specs.forEachIndexed { i, spec ->
             // defaultWeight() here resolves in the Row's content (RowScope) - equal tile widths.
-            ActionTile(w, spec, ready, GlanceModifier.defaultWeight())
+            ActionTile(w, spec, ready, owner, GlanceModifier.defaultWeight())
             if (i < specs.lastIndex) Spacer(GlanceModifier.width(6.dp))
         }
     }
 }
 
 @Composable
-private fun ActionTile(w: WColors, spec: ActionSpec, ready: Boolean, modifier: GlanceModifier) {
+private fun ActionTile(w: WColors, spec: ActionSpec, ready: Boolean, owner: String, modifier: GlanceModifier) {
     // Signed-out tiles are intentionally dimmed (faint icon + quieter ground) but still tappable -
     // the tap routes to the callback, which surfaces "Open app to sign in".
     val tileBg = if (ready) w.tile else w.tileDim
@@ -318,7 +313,7 @@ private fun ActionTile(w: WColors, spec: ActionSpec, ready: Boolean, modifier: G
             .background(tileBg)
             .clickable(
                 actionRunCallback<CommandActionCallback>(
-                    actionParametersOf(CmdKey to spec.cmd.name, LabelKey to spec.label),
+                    actionParametersOf(CmdKey to spec.cmd.name, LabelKey to spec.label, OwnerKey to owner),
                 ),
             )
             .padding(horizontal = 3.dp, vertical = 3.dp),
@@ -369,7 +364,13 @@ class CommandActionCallback : ActionCallback {
             return
         }
 
-        setStatusAndRender(context, glanceId, context.getString(R.string.vehicle_cmd_progress, label))
+        val owner = cfg.widgetOwner()
+        if (owner != parameters[OwnerKey]) {
+            QuickActionWidget.refreshAll(context)
+            return
+        }
+        setStatusAndRender(context, glanceId, context.getString(R.string.vehicle_cmd_progress, label), owner)
+        if (deps.config.current().widgetOwner() != owner) return
         val result = runCatching {
             withTimeout(WIDGET_CMD_TIMEOUT_MS) { deps.vehicleControl.send(cmd) }
         }.getOrElse { CallResult.Err(it.message ?: it.javaClass.simpleName) }
@@ -383,26 +384,30 @@ class CommandActionCallback : ActionCallback {
                 if ("088028" in result.message.orEmpty()) context.getString(R.string.widget_status_offline)
                 else context.getString(R.string.vehicle_cmd_fail, label, result.message)
         }
-        setStatusAndRender(context, glanceId, text) { prefs ->
-            // On a SUCCESSFUL toggle command, remember the new state so the tile flips right away.
-            if (result is CallResult.Ok) when (cmd) {
-                Command.LOCK -> prefs[LockedKey] = true
-                Command.UNLOCK -> prefs[LockedKey] = false
-                Command.SENTINEL_ON -> prefs[SentryKey] = true
-                Command.SENTINEL_OFF -> prefs[SentryKey] = false
-                else -> {}
+        if (deps.config.current().widgetOwner() != owner) return
+        if (result is CallResult.Ok && (cmd == Command.LOCK || cmd == Command.UNLOCK)) {
+            // Flip immediately, then let the next successful status read reconcile the toggle.
+            WidgetData.onLockCommand(owner, locked = cmd == Command.LOCK)
+            deps.vehicleState.refreshAfterCommand()
+        }
+        setStatusAndRender(context, glanceId, text, owner)
+        deps.appScope.launch {
+            delay(15_001)
+            // A second command may have replaced this message, or the widget may be gone.
+            runCatching {
+                updateAppWidgetState(context, glanceId) {
+                    if (System.currentTimeMillis() - (it[StatusTime] ?: 0L) > 15_000L) it.remove(StatusKey)
+                }
+                QuickActionWidget().update(context, glanceId)
             }
         }
     }
 
-    private suspend fun setStatusAndRender(
-        context: Context,
-        glanceId: GlanceId,
-        text: String,
-        mutate: (MutablePreferences) -> Unit = {},
-    ) {
-        updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { prefs ->
-            prefs.toMutablePreferences().apply { this[StatusKey] = text; mutate(this) }
+    private suspend fun setStatusAndRender(context: Context, glanceId: GlanceId, text: String, owner: String = "") {
+        updateAppWidgetState(context, glanceId) {
+            it[StatusKey] = text
+            it[StatusOwner] = owner
+            it[StatusTime] = System.currentTimeMillis()
         }
         QuickActionWidget().update(context, glanceId)
     }

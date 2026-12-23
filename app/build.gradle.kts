@@ -78,6 +78,8 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+
     // Shared BLE/DK/crypto/cloud logic (also carries okhttp/retrofit/serialization/
     // security-crypto/bouncycastle transitively via `api`).
     implementation(project(":core"))

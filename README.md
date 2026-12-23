@@ -94,6 +94,18 @@ reverse-engineered — but the car **refuses remote parking for a software key**
 requires a DK 3.0 / Secure-Element key), so it doesn't actuate. See `CMAC_FINDINGS.md`
 (local) for the RPA crypto derivation and schema.
 
+### Home screen widget
+
+Add OpenZeekr from the Android widget picker. Each widget can show battery level
+(with a charging indicator), range in your preferred units, and a selection of
+Lock/Unlock, Trunk, Charge port, Flash + Horn and Sentry. Resize it to fit more
+actions. To change the selection, long-press the widget and use the edit option,
+or remove and add it again if your launcher has no edit option.
+
+Tap the header to open the app and resume vehicle polling. The widget keeps the
+last readings while the app is closed. Wider layouts show the reading time or
+date. Sentry follows the most recent control-state read or successful command.
+
 ## How OpenZeekr differs from the official app
 
 OpenZeekr isn't just a re-skin — a few things work here that the stock Zeekr app

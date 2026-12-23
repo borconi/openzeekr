@@ -866,6 +866,9 @@
     <string name="setup_car_reply">Car reply: %1$s</string>
 
     <!-- ===== Home-screen quick-action widget (widget_) ===== -->
+    <string name="widget_setup" tools:ignore="MissingTranslation">Customize widget</string>
+    <string name="widget_choose_actions" tools:ignore="MissingTranslation">Choose at least one action. Smaller widgets show only the first actions that fit. Enlarge the widget to see all five.</string>
+    <string name="widget_lock_toggle" tools:ignore="MissingTranslation">Lock / Unlock</string>
     <string name="widget_description" tools:ignore="MissingTranslation">OpenZeekr quick actions - lock, unlock, trunk, charge port and Sentry.</string>
     <string name="widget_open_trunk" tools:ignore="MissingTranslation">Open trunk</string>
     <string name="widget_charge_port" tools:ignore="MissingTranslation">Charge port</string>

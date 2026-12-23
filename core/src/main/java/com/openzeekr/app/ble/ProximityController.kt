@@ -144,6 +144,11 @@ class ProximityController(
     private val _walkAwayLocked = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val walkAwayLocked: SharedFlow<Unit> = _walkAwayLocked.asSharedFlow()
 
+    /** A confirmed approach unlock can arrive while foreground vehicle polling is stopped. */
+    data class ApproachUnlock(val userId: String, val vin: String)
+    private val _approachUnlocked = MutableSharedFlow<ApproachUnlock>(extraBufferCapacity = 1)
+    val approachUnlocked = _approachUnlocked.asSharedFlow()
+
     /** True while the car is unlocked-by-us (between an auto-unlock and the next walk-away lock). Read by
      *  ProximityService to gate the car-BT-disconnect wake trigger to that window. */
     val isUnlocked: Boolean get() = armedUnlocked
@@ -635,12 +640,14 @@ class ProximityController(
                     }
                 }
                 if (!needToUnlock) break
+                val vehicle = store.current()
                 val r = runCatching { ble.session.control(DkProtocol.CTRL_UNLOCK, UNLOCK_ACK_TIMEOUT_MS) }
                     .getOrDefault(ControlResult.WRITE_FAILED)
                 Logx.d("prox", "unlock attempt #$attempt -> $r")
                 _state.value = _state.value.copy(lastAction = "unlock #$attempt · $r")
                 if (r == ControlResult.CONFIRMED) {
                     armedUnlocked = true
+                    _approachUnlocked.tryEmit(ApproachUnlock(vehicle.userId, vehicle.vin))
                     // Back at/into the car: this locked episode is over. Allow Sentry to arm again on the
                     // NEXT walk-away.
                     sentryArmedThisLock = false

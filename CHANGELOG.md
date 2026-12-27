@@ -3,7 +3,7 @@
 All notable changes to OpenZeekr are recorded here. OpenZeekr is a free, non-commercial
 clean-room app and is not affiliated with Zeekr.
 
-## [0.3.3] - 2026-12-17
+## [0.3.3] - 2026-12-27
 
 ### Fixed
 - **Safe zones no longer behave backwards.** In 0.3.2 a safe zone could stop the car locking when you
